@@ -142,6 +142,17 @@ WHERE roi_position.artefact_id = @ArtefactId
 /// </summary>
 internal static class GetRoiIdByData
 {
+	// The two EXISTS clauses restrict this enumeration to ROIs that can actually be materialised,
+	// matching the INNER JOINs in GetSignInterpretationRoiDetailsQuery. Without them a "dangling"
+	// sign_interpretation_roi (an owner row whose roi_position_id/roi_shape_id no longer resolves —
+	// such rows exist in production/seed data, loaded with FK checks disabled) was enumerated here
+	// but then threw DataNotFound when GetSignInterpretationRoiByIdAsync tried to load it, aborting
+	// the whole sign-interpretation read/delete (and its DeletedSignInterpretation broadcast) with a
+	// 404. Excluding unresolvable ROIs keeps the two queries consistent.
+	//
+	// EXISTS is used rather than extra JOINs because @JoinString already conditionally joins
+	// roi_position / roi_shape for artefact/shape searches; adding unconditional joins here would
+	// duplicate those and raise a "not unique table/alias" error.
 	public const string GetQuery = @"
 SELECT sign_interpretation_roi.sign_interpretation_roi_id AS SignInterpretationRoiId
 FROM sign_interpretation_roi
@@ -149,6 +160,10 @@ FROM sign_interpretation_roi
 JOIN sign_interpretation_roi_owner
     ON sign_interpretation_roi_owner.sign_interpretation_roi_id = sign_interpretation_roi.sign_interpretation_roi_id
 	AND sign_interpretation_roi_owner.edition_id = @EditionId
-WHERE @WhereData
+WHERE (@WhereData)
+    AND EXISTS(SELECT 1 FROM roi_position
+               WHERE roi_position.roi_position_id = sign_interpretation_roi.roi_position_id)
+    AND EXISTS(SELECT 1 FROM roi_shape
+               WHERE roi_shape.roi_shape_id = sign_interpretation_roi.roi_shape_id)
 ";
 }
