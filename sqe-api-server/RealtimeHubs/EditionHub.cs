@@ -244,7 +244,8 @@ public async Task<EditionScriptCollectionDTO> GetV1EditionsEditionIdScriptCollec
 
 /// <summary>
 	///  Provides spatial data for all letters in the edition organized and oriented
-	///  by lines.
+	///  by lines. The text fragments, lines, artefacts and characters are not in any
+	///  meaningful order.
 	/// </summary>
 	/// <param name="editionId">Unique Id of the desired edition</param>
 	/// <returns></returns>

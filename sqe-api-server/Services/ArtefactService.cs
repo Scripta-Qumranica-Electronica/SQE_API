@@ -251,8 +251,8 @@ public class ArtefactService : IArtefactService
 				, updateArtefact.name
 				, updateArtefact.placement?.scale
 				, updateArtefact.placement?.rotate
-				, updateArtefact.placement?.translate.x
-				, updateArtefact.placement?.translate.y
+				, updateArtefact.placement?.translate?.x
+				, updateArtefact.placement?.translate?.y
 				, updateArtefact.placement?.zIndex
 				, updateArtefact.placement?.mirrored
 				  ?? false);
