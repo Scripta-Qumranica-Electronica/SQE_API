@@ -74,7 +74,14 @@ public static partial class ExtensionsDTO
 															, signInterpretationId =
 																	x.SignInterpretationId
 															, stanceRotation = a.RoiRotate
-															, translate = null
+
+															// The merged shape below is already positioned
+															, translate = new TranslateDTO
+															{
+																	x = 0
+																	, y = 0
+																	,
+															}
 															,
 
 															// Gather all the ROI shapes into a single (multi)polygon

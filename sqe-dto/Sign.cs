@@ -46,6 +46,51 @@ public class SignInterpretationCreateDTO : SignInterpretationBaseDTO
 	public bool breakPreviousAndNextSignInterpretations { get; set; } = false;
 }
 
+/// <summary>
+///  One interpretation of a sign in a batch, stored exactly as given
+/// </summary>
+public class SignInterpretationBatchInterpretationDTO
+{
+	public string character { get; set; }
+
+	[Required]
+	public InterpretationAttributeCreateDTO[] attributes { get; set; }
+
+	[Required]
+	public SetInterpretationRoiDTO[] rois { get; set; }
+
+	public CommentaryCreateDTO commentary { get; set; }
+}
+
+/// <summary>
+///  A sign in a batch. Its first interpretation is the main reading, any further ones are
+///  variants of it.
+/// </summary>
+public class SignInterpretationBatchSignDTO
+{
+	[Required]
+	[MinLength(1)]
+	public SignInterpretationBatchInterpretationDTO[] interpretations { get; set; }
+}
+
+/// <summary>
+///  A run of signs, in reading order, to be inserted between the given anchors
+/// </summary>
+public class SignInterpretationBatchCreateDTO
+{
+	public uint?  lineId                        { get; set; }
+	public uint[] previousSignInterpretationIds { get; set; }
+	public uint[] nextSignInterpretationIds     { get; set; }
+
+	// Applies to the anchors only; consecutive signs of the run are always linked directly
+	public bool breakPreviousAndNextSignInterpretations { get; set; } = false;
+
+	[Required]
+	[MinLength(1)]
+	[MaxLength(1000)]
+	public SignInterpretationBatchSignDTO[] signs { get; set; }
+}
+
 public class SignInterpretationVariantDTO : InterpretationAttributeBaseDTO
 {
 	[Required]

@@ -1383,6 +1383,7 @@ public partial class WebControllerTest
 					, true);
 
 			Assert.Equal(response.lineName, updatedLines.lines.First().lineName);
+			Assert.NotEqual(0u, response.editorId);
 			Assert.Equal(response.editorId, updatedLines.lines.First().editorId);
 			Assert.Equal(response.lineId, updatedLines.lines.First().lineId);
 		}
@@ -1526,6 +1527,7 @@ public partial class WebControllerTest
 			// The new first line should match the newly created line
 			Assert.Equal(response.lineId, newLastLine.lineId);
 			Assert.Equal(response.lineName, newLastLine.lineName);
+			Assert.NotEqual(0u, response.editorId);
 			Assert.Equal(response.editorId, newLastLine.editorId);
 		}
 	}

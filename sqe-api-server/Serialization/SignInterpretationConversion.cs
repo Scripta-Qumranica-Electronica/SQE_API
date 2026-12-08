@@ -176,17 +176,19 @@ public static partial class ExtensionsDTO
 	public static List<SignInterpretationCommentaryData> ToSignInterpretationCommentaryDatas(
 			this SignInterpretationCreateDTO sicd)
 	{
+		// Each attribute carries its own commentary; only those that have one are stored
 		var response = sicd.attributes == null
 				? new List<SignInterpretationCommentaryData>()
-				: sicd.attributes.Select(x => new SignInterpretationCommentaryData
+				: sicd.attributes.Where(x => !string.IsNullOrEmpty(x.commentary))
+					  .Select(x => new SignInterpretationCommentaryData
 					  {
 							  AttributeId = x.attributeId
-							  , Commentary = sicd.commentary?.commentary
+							  , Commentary = x.commentary
 							  ,
 					  })
 					  .ToList();
 
-		if (sicd.commentary != null)
+		if (!string.IsNullOrEmpty(sicd.commentary?.commentary))
 		{
 			response.Add(
 					new SignInterpretationCommentaryData
@@ -222,7 +224,6 @@ public static partial class ExtensionsDTO
 			, Character = sicd.character
 			, Commentaries = sicd.ToSignInterpretationCommentaryDatas()
 			, IsVariant = sicd.isVariant
-			, NextSignInterpretations = null
 			, SignInterpretationRois = sicd.rois?.ToSignInterpretationRoiDatas()
 			,
 	};
@@ -232,6 +233,24 @@ public static partial class ExtensionsDTO
 			SignId = null
 			, SignInterpretations =
 					new List<SignInterpretationData> { sicd.ToSignInterpretationData() }
+			,
+	};
+
+	// The first interpretation of a sign is its main reading, any further ones are variants
+	public static SignData ToSignData(this SignInterpretationBatchSignDTO sign) => new()
+	{
+			SignId = null
+			, SignInterpretations = sign.interpretations.Select((x, index)
+																		=> new SignInterpretationCreateDTO
+																		   {
+																				   character = x.character
+																				   , isVariant = index > 0
+																				   , attributes = x.attributes
+																				   , rois = x.rois
+																				   , commentary = x.commentary
+																				   ,
+																		   }.ToSignInterpretationData())
+										.ToList()
 			,
 	};
 }

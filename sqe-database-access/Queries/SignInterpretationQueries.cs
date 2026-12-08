@@ -1,12 +1,45 @@
 namespace SQE.DatabaseAccess.Queries;
 
-internal static class SignInterpretationQuery
+/// <summary>
+///  sign_interpretation_character_owner.priority ranks the interpretations of a sign (a higher
+///  value is preferred, the default is 0). An interpretation is a variant when another
+///  interpretation of the same sign ranks higher in the same edition.
+///  The query using it must join sign_interpretation and sign_interpretation_character_owner
+///  under those names.
+/// </summary>
+internal static class SignInterpretationIsVariant
+{
+	public const string Column = @"
+EXISTS(SELECT 1
+       FROM sign_interpretation AS sibling
+       JOIN sign_interpretation_character AS sibling_character
+           ON sibling_character.sign_interpretation_id = sibling.sign_interpretation_id
+       JOIN sign_interpretation_character_owner AS sibling_character_owner
+           ON sibling_character_owner.sign_interpretation_character_id = sibling_character.sign_interpretation_character_id
+           AND sibling_character_owner.edition_id = sign_interpretation_character_owner.edition_id
+       WHERE sibling.sign_id = sign_interpretation.sign_id
+           AND sibling_character_owner.priority > sign_interpretation_character_owner.priority) AS IsVariant";
+}
+
+internal static class SiblingSignInterpretationPriorities
 {
 	public const string GetQuery = @"
+SELECT sign_interpretation_character_owner.priority
+FROM sign_interpretation
+JOIN sign_interpretation_character USING(sign_interpretation_id)
+JOIN sign_interpretation_character_owner USING(sign_interpretation_character_id)
+WHERE sign_interpretation.sign_id = @SignId
+    AND sign_interpretation.sign_interpretation_id != @SignInterpretationId
+    AND sign_interpretation_character_owner.edition_id = @EditionId";
+}
+
+internal static class SignInterpretationQuery
+{
+	public const string GetQuery = $@"
 SELECT DISTINCT sign_interpretation.sign_interpretation_id AS SignInterpretationId,
                 sign_interpretation_character.`character` AS `Character`,
                 sign_interpretation.sign_id AS SignId,
-                sign_interpretation_character_owner.priority AS IsVariant,
+                {SignInterpretationIsVariant.Column},
                 pos.next_sign_interpretation_id AS NextSignInterpretationId,
                 pos.is_main AS IsMainNextSignInterpretation,
                 pos.creator_id AS PositionCreatorId,

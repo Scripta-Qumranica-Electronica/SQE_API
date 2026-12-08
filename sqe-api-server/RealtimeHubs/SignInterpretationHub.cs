@@ -151,6 +151,35 @@ public async Task<SignInterpretationCreatedDTO> PostV1EditionsEditionIdSignInter
 
 
 /// <summary>
+	///  Creates a run of signs, in reading order, between the given anchors in one
+	///  transaction. Every sign interpretation is stored exactly as submitted: its character,
+	///  attributes, ROIs and commentaries; nothing is added or inferred. The first
+	///  interpretation of each sign is its main reading, any further ones are variants.
+	///  The anchors are only broken when breakPreviousAndNextSignInterpretations is set;
+	///  consecutive signs of the run are always linked directly.
+	/// </summary>
+	/// <param name="editionId">ID of the edition being changed</param>
+	/// <param name="batch">The signs to be added and where to add them</param>
+	/// <returns>
+	///  The created sign interpretations, in the order submitted, and the updated
+	///  neighbouring sign interpretations
+	/// </returns>
+[Authorize]
+public async Task<SignInterpretationCreatedDTO> PostV1EditionsEditionIdSignInterpretationsBatch(uint editionId, SignInterpretationBatchCreateDTO batch)
+
+    {
+        try
+        {
+             return  await _signInterpretationService.CreateSignInterpretationsBatchAsync(await _userService.GetCurrentUserObjectAsync(editionId, true), batch);
+        }
+        catch (ApiException err)
+        {
+            throw new HubException(JsonSerializer.Serialize(new HttpExceptionMiddleware.ApiExceptionError(nameof(err), err.Error, err is IExceptionWithData exceptionWithData ? exceptionWithData.CustomReturnedData : null)));
+        }
+    }
+
+
+/// <summary>
 	///  Creates a variant sign interpretation to the submitted sign interpretation id using
 	///  the character and attribute settings of the newSignInterpretation payload. It will
 	///  copy the ROIs from the original sign interpretation to the new one, but it will not

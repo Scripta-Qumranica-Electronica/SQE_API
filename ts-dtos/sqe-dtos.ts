@@ -511,6 +511,25 @@ export interface SignInterpretationCreateDTO extends SignInterpretationBaseDTO {
     breakPreviousAndNextSignInterpretations: boolean;
 }
 
+export interface SignInterpretationBatchInterpretationDTO {
+    character?: string;
+    attributes: Array<InterpretationAttributeCreateDTO>;
+    rois: Array<SetInterpretationRoiDTO>;
+    commentary?: CommentaryCreateDTO;
+}
+
+export interface SignInterpretationBatchSignDTO {
+    interpretations: Array<SignInterpretationBatchInterpretationDTO>;
+}
+
+export interface SignInterpretationBatchCreateDTO {
+    lineId?: number;
+    previousSignInterpretationIds?: Array<number>;
+    nextSignInterpretationIds?: Array<number>;
+    breakPreviousAndNextSignInterpretations: boolean;
+    signs: Array<SignInterpretationBatchSignDTO>;
+}
+
 export interface SignInterpretationVariantDTO extends InterpretationAttributeBaseDTO {
     character: string;
 }

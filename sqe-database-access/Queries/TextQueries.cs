@@ -11,7 +11,7 @@ public static class GetTextChunk
 	///  @endId is the Id of the last sign
 	///  @editionId is the Id of the edition the text is to be taken from
 	/// </summary>
-	public const string GetQuery = @"
+	public const string GetQuery = $@"
 WITH RECURSIVE sign_interpretation_ids
 	AS (
 		SELECT 	position_in_stream.position_in_stream_id,
@@ -83,7 +83,7 @@ SELECT distinctrow 	manuscript_data.manuscript_id AS manuscriptId,
 
 		signInterpretationId,
 		sign_interpretation_character.`character` AS `character`,
-		sign_interpretation_character_owner.priority AS IsVariant,
+		{SignInterpretationIsVariant.Column},
 		sign_interpretation.sign_id AS SignId,
 		interpretation_commentary.commentary AS InterpretationCommentary,
 		interpretation_commentary.creator_id AS InterpretationCommentaryCreator,
@@ -207,7 +207,7 @@ public static class GetBasicTextChunk
 	///  @endId is the Id of the last sign
 	///  @editionId is the Id of the edition the text is to be taken from
 	/// </summary>
-	public const string GetQuery = @"
+	public const string GetQuery = $@"
 WITH RECURSIVE sign_interpretation_ids
 	AS (
 		SELECT 	position_in_stream.position_in_stream_id,
@@ -262,7 +262,7 @@ SELECT distinctrow
 
 		signInterpretationId,
 		sign_interpretation_character.`character` AS `character`,
-		sign_interpretation_character_owner.priority AS IsVariant,
+		{SignInterpretationIsVariant.Column},
 
 		attribute_value.attribute_id AS AttributeId,
 		sign_interpretation_attribute.attribute_value_id AS AttributeValueId,
@@ -343,7 +343,7 @@ internal static class GetAllEditionSigns
 	///  @endId is the Id of the last sign
 	///  @editionId is the Id of the edition the text is to be taken from
 	/// </summary>
-	public const string GetQuery = @"
+	public const string GetQuery = $@"
 SELECT distinctrow 	manuscript_data.manuscript_id AS manuscriptId,
 		manuscript_data.name AS editionName,
 		manuscript_data_owner.edition_editor_id AS manuscriptAuthor,
@@ -366,7 +366,7 @@ SELECT distinctrow 	manuscript_data.manuscript_id AS manuscriptId,
 
 		signInterpretationId,
 		sign_interpretation_character.`character` AS `character`,
-		sign_interpretation_character_owner.priority AS IsVariant,
+		{SignInterpretationIsVariant.Column},
 		sign_interpretation.sign_id AS SignId,
 		interpretation_commentary.commentary AS InterpretationCommentary,
 		interpretation_commentary.creator_id AS InterpretationCommentaryCreator,
@@ -512,7 +512,7 @@ internal static class GetLineData
 	public const string Query = @"
       WITH RECURSIVE lineIds
       AS (
-        SELECT text_fragment_to_line.text_fragment_id AS fragmentId, text_fragment_to_line.line_id AS lineId, line_data.name AS lineName, sign_interpretation_attribute_owner.edition_id AS editionId
+        SELECT text_fragment_to_line.text_fragment_id AS fragmentId, text_fragment_to_line.line_id AS lineId, line_data.name AS lineName, line_data_owner.edition_editor_id AS lineAuthor, sign_interpretation_attribute_owner.edition_id AS editionId
         FROM text_fragment_to_line
           JOIN line_to_sign USING (line_id)
           JOIN sign_interpretation USING (sign_id)
@@ -530,7 +530,7 @@ internal static class GetLineData
 
        UNION
 
-        SELECT fragmentId, lts2.line_id AS lineId, line_data.name AS lineName, editionId
+        SELECT fragmentId, lts2.line_id AS lineId, line_data.name AS lineName, line_data_owner.edition_editor_id AS lineAuthor, editionId
         FROM lineIds
           JOIN line_to_sign AS lts1 ON lts1.line_id =lineId
           JOIN sign_interpretation USING (sign_id)
@@ -550,7 +550,7 @@ internal static class GetLineData
            AND  attribute_value_id =11
            AND text_fragment_to_line.text_fragment_id=fragmentId
         )
-      SELECT lineId, lineName
+      SELECT lineId, lineName, lineAuthor
       FROM lineIds
 
     ";

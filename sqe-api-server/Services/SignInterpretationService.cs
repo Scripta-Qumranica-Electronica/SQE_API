@@ -43,6 +43,11 @@ public interface ISignInterpretationService
 			, SignInterpretationCreateDTO signInterpretation
 			, string                      clientId = null);
 
+	Task<SignInterpretationCreatedDTO> CreateSignInterpretationsBatchAsync(
+			UserInfo                           user
+			, SignInterpretationBatchCreateDTO batch
+			, string                           clientId = null);
+
 	Task<SignInterpretationCreatedDTO> CreateVariantSignInterpretationAsync(
 			UserInfo                       user
 			, uint                         signInterpretationId
@@ -262,6 +267,45 @@ public class SignInterpretationService : ISignInterpretationService
 						, signInterpretationId
 						, signInterpretation.breakPreviousAndNextSignInterpretations);
 
+		return await _reportCreatedSignInterpretationsAsync(
+				user
+				, createdSignInterpretation
+				, updatedSignInterpretations
+				, clientId);
+	}
+
+	public async Task<SignInterpretationCreatedDTO> CreateSignInterpretationsBatchAsync(
+			UserInfo                           user
+			, SignInterpretationBatchCreateDTO batch
+			, string                           clientId = null)
+	{
+		var (createdSigns, updatedSignInterpretations) =
+				await _textRepository.CreateSignsWithInterpretationsAsync(
+						user
+						, batch.lineId
+						, batch.signs.Select(x => x.ToSignData()).ToList()
+						, batch.previousSignInterpretationIds?.ToList() ?? new List<uint>()
+						, batch.nextSignInterpretationIds?.ToList() ?? new List<uint>()
+						, null
+						, batch.breakPreviousAndNextSignInterpretations);
+
+		return await _reportCreatedSignInterpretationsAsync(
+				user
+				, createdSigns
+				, updatedSignInterpretations
+				, clientId);
+	}
+
+	/// <summary>
+	///  Gathers the created sign interpretations (in the order they were created) and the
+	///  updated neighbours, and broadcasts both to the other clients of the edition.
+	/// </summary>
+	private async Task<SignInterpretationCreatedDTO> _reportCreatedSignInterpretationsAsync(
+			UserInfo         user
+			, List<SignData> createdSignInterpretation
+			, List<uint>     updatedSignInterpretations
+			, string         clientId)
+	{
 		// Prepare the response by gathering created sign interpretation(s) and previous sign interpretations
 		var createSignInterpretationTasks = createdSignInterpretation
 											.SelectMany(x => x.SignInterpretations
@@ -285,10 +329,15 @@ public class SignInterpretationService : ISignInterpretationService
 				signInterpretations = createdSignInterpretations.ToArray(),
 		};
 
-		// Prepare the response by gathering created sign interpretation(s) and previous sign interpretations
-		var formattedUpdates = new List<SignInterpretationDTO>(updatedSignInterpretations.Count);
+		// Prepare the response by gathering created sign interpretation(s) and previous sign interpretations.
+		// In a run of signs each new sign is also an anchor of the next one; it is reported as created only.
+		var updatedNeighbours = updatedSignInterpretations.Distinct()
+														 .Except(createSignInterpretationTasks)
+														 .ToList();
 
-		foreach (var updatedSignInterpretation in updatedSignInterpretations)
+		var formattedUpdates = new List<SignInterpretationDTO>(updatedNeighbours.Count);
+
+		foreach (var updatedSignInterpretation in updatedNeighbours)
 		{
 			formattedUpdates.Add(
 					await GetEditionSignInterpretationAsync(

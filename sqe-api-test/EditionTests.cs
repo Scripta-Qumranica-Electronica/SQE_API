@@ -1796,6 +1796,16 @@ WHERE e.manuscript_id = @ManuscriptId
 						  Assert.NotEqual(x.interpretationAttributeId, x.attributeValueId);
 						  Assert.NotEqual(0u, x.editorId);
 					  });
+
+			// The merged ROI shape is already positioned, so its translate is zero (never null)
+			Assert.All(
+					artefacts.SelectMany(x => x.characters).SelectMany(x => x.rois)
+					, x =>
+					  {
+						  Assert.NotNull(x.translate);
+						  Assert.Equal(0, x.translate.x);
+						  Assert.Equal(0, x.translate.y);
+					  });
 		}
 	}
 }

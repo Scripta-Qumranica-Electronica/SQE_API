@@ -145,11 +145,11 @@ WHERE next_sign_interpretation_id = @NextSignInterpretationId
 
 internal static class AllSignStreamPossibilities
 {
-	public const string GetQuery = @"
+	public const string GetQuery = $@"
 SELECT DISTINCT sign_interpretation.sign_interpretation_id AS SignInterpretationId,
                 position_in_stream.next_sign_interpretation_id AS NextSignInterpretationId,
                 sign_interpretation_character.character AS `Character`,
-                sign_interpretation_character_owner.priority AS IsVariant,
+                {SignInterpretationIsVariant.Column},
                 position_in_stream.next_sign_interpretation_id AS NextSignInterpretationId,
                 attribute_value.attribute_id AS AttributeId,
                 sign_interpretation_attribute.attribute_value_id AS AttributeValueId

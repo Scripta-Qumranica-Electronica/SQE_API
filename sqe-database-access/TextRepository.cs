@@ -273,6 +273,8 @@ public class TextRepository(
 
 			lineData.LineId = newLineId;
 
+			lineData.LineAuthor = editionUser.EditionEditorId;
+
 			// Add the new text fragment to the edition manuscript
 			await _addLineToTextFragment(editionUser, newLineId, fragmentId);
 
@@ -527,7 +529,13 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 				, lineName
 				, false);
 
-		return new LineData { LineId = lineId, LineName = lineName };
+		return new LineData
+		{
+				LineId = lineId
+				, LineName = lineName
+				, LineAuthor = editionUser.EditionEditorId
+				,
+		};
 	}
 
 	/// <summary>
@@ -1172,14 +1180,16 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 						SignId = signId
 						,
 
-						// Add the given sign interpretations which also inject the sign into the reading stream
+						// Add the given sign interpretations which also inject the sign into the reading stream.
+						// After the first sign the anchors before are the previous new sign, whose links onward
+						// must give way to this sign, or the run would get a shortcut around it.
 						SignInterpretations = await AddSignInterpretationsAsync(
 								editionUser
 								, signId
 								, newSign.SignInterpretations
 								, anchorsBefore
 								, anchorsAfter
-								, breakNeighboringAnchors)
+								, breakNeighboringAnchors || newlyCreatedSigns.Any())
 						,
 				};
 
@@ -1686,9 +1696,11 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 						editionUser
 						, signInterpretation.SignInterpretationId.GetValueOrDefault()
 						, signInterpretation.Character
-						, signInterpretation.IsVariant
-								? (byte)0
-								: (byte)1);
+						, await _rankSignInterpretationAsync(
+								editionUser
+								, signId
+								, signInterpretation.SignInterpretationId.GetValueOrDefault()
+								, signInterpretation.IsVariant));
 
 				// Add the attributes
 				var attributes = newSignInterpretation
@@ -3564,11 +3576,50 @@ WHERE manuscript_to_text_fragment.text_fragment_id = @TextFragmentId
 	/// <param name="signInterpretationId">Id of sign interpretation</param>
 	/// <param name="character">New character to be created</param>
 	/// <returns>List of new attributes</returns>
+	/// <summary>
+	///  Ranks a new interpretation of a sign against the other interpretations of that sign in
+	///  the edition (sign_interpretation_character_owner.priority: a higher value is preferred).
+	///  A variant ranks below every other interpretation; a further main reading ties with the
+	///  best of them, so it does not turn an existing reading into a variant.
+	/// </summary>
+	/// <param name="editionUser">Edition user object</param>
+	/// <param name="signId">Id of the sign</param>
+	/// <param name="signInterpretationId">Id of the interpretation being ranked</param>
+	/// <param name="isVariant">Whether the interpretation is a variant</param>
+	/// <returns>The priority to store</returns>
+	private async Task<sbyte> _rankSignInterpretationAsync(
+			UserInfo editionUser
+			, uint   signId
+			, uint   signInterpretationId
+			, bool   isVariant)
+	{
+		var siblingPriorities = (await dba.QueryAsync<sbyte>(
+				SiblingSignInterpretationPriorities.GetQuery
+				, new
+				{
+						SignId = signId
+						, SignInterpretationId = signInterpretationId
+						, editionUser.EditionId
+						,
+				})).ToList();
+
+		if (!siblingPriorities.Any())
+		{
+			return isVariant
+					? (sbyte)0
+					: (sbyte)1;
+		}
+
+		return isVariant
+				? (sbyte)Math.Max(sbyte.MinValue, siblingPriorities.Min() - 1)
+				: siblingPriorities.Max();
+	}
+
 	public async Task<uint> _createSignInterpretationCharacterAsync(
 			UserInfo editionUser
 			, uint   signInterpretationId
 			, string character
-			, byte   priority = 0)
+			, sbyte  priority = 0)
 	{
 		await dba.BeginTransactionAsync();
 
@@ -3654,7 +3705,7 @@ WHERE manuscript_to_text_fragment.text_fragment_id = @TextFragmentId
 			, string     character
 			, MutateType action
 			, uint?      signInterpretationCharacterId = null
-			, byte       priority                      = 0)
+			, sbyte      priority                      = 0)
 	{
 		// Throw if an update was requested without providing a sign interpretation character id
 		if ((action == MutateType.Update)
