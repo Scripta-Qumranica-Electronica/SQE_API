@@ -134,6 +134,12 @@ public class ArtefactController : ControllerBase
 	///  or status message may be set to null and no change will be made
 	///  to those entities (though any unchanged values will be returned
 	///  along with the changed values and also broadcast to co-editors).
+	///  When a placement is given, its scale, rotate, zIndex and mirrored are
+	///  always stored, since they also orient the artefact for display when it is
+	///  not on the virtual manuscript. Its translate says whether the artefact is
+	///  placed on the virtual manuscript: a translate places it there, and a null
+	///  translate takes it off (or leaves it off) while keeping the rest of the
+	///  placement. The response's isPlaced reflects this.
 	/// </summary>
 	/// <param name="artefactId">Unique Id of the desired artefact</param>
 	/// <param name="editionId">Unique Id of the desired edition</param>

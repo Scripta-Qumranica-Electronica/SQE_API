@@ -1183,4 +1183,91 @@ public partial class WebControllerTest
 			getArtefactRois.HttpResponseObject.rois.ShouldDeepEqual(rois);
 		}
 	}
+
+	/// <summary>
+	///  A placement without a translate takes the artefact off the virtual manuscript (or leaves
+	///  it off) but keeps its scale and rotation, which orient it for display. The other
+	///  changes in the same update are applied.
+	/// </summary>
+	[Fact]
+	[Trait("Category", "Artefact")]
+	public async Task CanUpdateArtefactPlacementWithoutTranslate()
+	{
+		await using var editionCreator =
+				new EditionHelpers.EditionCreator(_client, StartConnectionAsync);
+
+		var newEdition = await editionCreator.CreateEdition();
+		var artefactId = (await GetEditionArtefacts(newEdition)).artefacts.First().id;
+
+		async Task<ArtefactDTO> Update(UpdateArtefactDTO update)
+		{
+			var request = new Put.V1_Editions_EditionId_Artefacts_ArtefactId(
+					newEdition
+					, artefactId
+					, update);
+
+			await request.SendAsync(_client, auth: true);
+			request.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			return request.HttpResponseObject;
+		}
+
+		PlacementDTO Placement(decimal rotate, TranslateDTO translate) => new()
+		{
+				scale = (decimal)1.5
+				, rotate = rotate
+				, zIndex = 2
+				, translate = translate
+				,
+		};
+
+		// Placed on the virtual manuscript
+		var placed = await Update(
+				new UpdateArtefactDTO
+				{
+						placement = Placement(
+								55
+								, new TranslateDTO
+								{
+										x = 100
+										, y = 200
+										,
+								})
+						,
+				});
+
+		Assert.True(placed.isPlaced);
+		Assert.Equal(100, placed.placement.translate.x);
+
+		// Taken off, with the orientation changed and a new name
+		var unplaced = await Update(
+				new UpdateArtefactDTO
+				{
+						name = "taken off"
+						, placement = Placement(90, null)
+						,
+				});
+
+		Assert.False(unplaced.isPlaced);
+		Assert.Null(unplaced.placement.translate);
+		Assert.Equal(90, unplaced.placement.rotate);
+		Assert.Equal((decimal)1.5, unplaced.placement.scale);
+		Assert.Equal(2, unplaced.placement.zIndex);
+		Assert.Equal("taken off", unplaced.name);
+
+		// Left off, with the orientation changed again
+		var stillUnplaced = await Update(
+				new UpdateArtefactDTO { placement = Placement(180, null) });
+
+		Assert.False(stillUnplaced.isPlaced);
+		Assert.Equal(180, stillUnplaced.placement.rotate);
+
+		// And so it reads back
+		var get = new Get.V1_Editions_EditionId_Artefacts_ArtefactId(newEdition, artefactId);
+		await get.SendAsync(_client, auth: true);
+
+		Assert.False(get.HttpResponseObject.isPlaced);
+		Assert.Equal(180, get.HttpResponseObject.placement.rotate);
+		Assert.Equal("taken off", get.HttpResponseObject.name);
+	}
 }

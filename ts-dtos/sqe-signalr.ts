@@ -306,7 +306,8 @@ export class SignalRUtilities {
 
     /**
 	 * Provides spatial data for all letters in the edition organized and oriented
-	 *	 by lines.
+	 *	 by lines. The text fragments, lines, artefacts and characters are not in any
+	 *	 meaningful order.
 	 *
 	 * @param editionId - Unique Id of the desired edition
 	 *
@@ -1221,6 +1222,12 @@ export class SignalRUtilities {
 	 *	 or status message may be set to null and no change will be made
 	 *	 to those entities (though any unchanged values will be returned
 	 *	 along with the changed values and also broadcast to co-editors).
+	 *	 When a placement is given, its scale, rotate, zIndex and mirrored are
+	 *	 always stored, since they also orient the artefact for display when it is
+	 *	 not on the virtual manuscript. Its translate says whether the artefact is
+	 *	 placed on the virtual manuscript: a translate places it there, and a null
+	 *	 translate takes it off (or leaves it off) while keeping the rest of the
+	 *	 placement. The response's isPlaced reflects this.
 	 *
 	 * @param artefactId - Unique Id of the desired artefact
 	 * @param editionId - Unique Id of the desired edition

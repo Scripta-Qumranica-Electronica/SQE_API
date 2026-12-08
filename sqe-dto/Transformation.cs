@@ -26,6 +26,8 @@ public class PlacementDTO
 	[Required]
 	public int zIndex { get; set; }
 
+	// The position on the virtual manuscript; null when the artefact is not placed there.
+	// The scale and rotate still apply then, to orient the artefact for display.
 	public TranslateDTO translate { get; set; }
 
 	public bool mirrored { get; set; }
