@@ -101,8 +101,9 @@ public static class FindArtefactComponentId
 
 	private const string _normalArt = "$Table.artefact_id = @ArtefactId";
 
+	// Parenthesised, so the edition filter after it applies to both sides of the stack
 	private const string _artStack =
-			"$Table.artefact_A_id = @ArtefactId OR $Table.artefact_B_id = @ArtefactId";
+			"($Table.artefact_A_id = @ArtefactId OR $Table.artefact_B_id = @ArtefactId)";
 
 	public static string GetQuery(string table, bool stack = false) => _getQuery.Replace(
 																						"$Where"
