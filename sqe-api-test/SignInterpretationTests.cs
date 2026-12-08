@@ -641,6 +641,12 @@ public partial class WebControllerTest
 					newSignInterpretation.character
 					, request.HttpResponseObject.created[0].character);
 
+			// The variant ranks below the reading it was made for
+			Assert.True(request.HttpResponseObject.created[0].isVariant);
+
+			Assert.False(
+					(await _getSignInterpretationAsync(editionId, copySignInterpretation)).isVariant);
+
 			Assert.Equal(
 					newSignInterpretation.attributeId
 					, request.HttpResponseObject.created[0].attributes[0].attributeId);

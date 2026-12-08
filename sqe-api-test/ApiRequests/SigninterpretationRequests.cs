@@ -473,6 +473,76 @@ public static partial class Post
 		}
 	}
 
+	public class V1_Editions_EditionId_SignInterpretations_Batch : RequestObject<
+			SignInterpretationBatchCreateDTO, SignInterpretationCreatedDTO>
+	{
+		private readonly uint                             _editionId;
+		private readonly SignInterpretationBatchCreateDTO _payload;
+
+		/// <summary>
+		///  Creates a run of signs, in reading order, between the given anchors in one
+		///  transaction, storing every sign interpretation exactly as submitted.
+		/// </summary>
+		/// <param name="editionId">ID of the edition being changed</param>
+		/// <param name="batch">The signs to be added and where to add them</param>
+		/// <returns>The created and the updated sign interpretations</returns>
+		public V1_Editions_EditionId_SignInterpretations_Batch(
+				uint                               editionId
+				, SignInterpretationBatchCreateDTO payload) : base(payload)
+		{
+			_editionId = editionId;
+			_payload = payload;
+			AvailableListeners = new Listeners();
+
+			_listenerDict.Add(
+					ListenerMethods.CreatedSignInterpretation
+					, (CreatedSignInterpretationIsNull, CreatedSignInterpretationListener));
+
+			_listenerDict.Add(
+					ListenerMethods.UpdatedSignInterpretations
+					, (UpdatedSignInterpretationsIsNull, UpdatedSignInterpretationsListener));
+		}
+
+		public Listeners AvailableListeners { get; }
+
+		public SignInterpretationListDTO CreatedSignInterpretation  { get; private set; }
+		public SignInterpretationListDTO UpdatedSignInterpretations { get; private set; }
+
+		private void CreatedSignInterpretationListener(HubConnection signalrListener)
+			=> signalrListener.On<SignInterpretationListDTO>(
+					"CreatedSignInterpretation"
+					, receivedData => CreatedSignInterpretation = receivedData);
+
+		private bool CreatedSignInterpretationIsNull() => CreatedSignInterpretation == null;
+
+		private void UpdatedSignInterpretationsListener(HubConnection signalrListener)
+			=> signalrListener.On<SignInterpretationListDTO>(
+					"UpdatedSignInterpretations"
+					, receivedData => UpdatedSignInterpretations = receivedData);
+
+		private bool UpdatedSignInterpretationsIsNull() => UpdatedSignInterpretations == null;
+
+		protected override string HttpPath() => RequestPath.Replace(
+				"/edition-id"
+				, $"/{HttpUtility.UrlEncode(_editionId.ToString())}");
+
+		public override Func<HubConnection, Task<T>> SignalrRequest<T>()
+		{
+			return signalR => signalR.InvokeAsync<T>(SignalrRequestString(), _editionId, _payload);
+		}
+
+		public override uint? GetEditionId() => _editionId;
+
+		public class Listeners
+		{
+			public ListenerMethods CreatedSignInterpretation =
+					ListenerMethods.CreatedSignInterpretation;
+
+			public ListenerMethods UpdatedSignInterpretations =
+					ListenerMethods.UpdatedSignInterpretations;
+		}
+	}
+
 	public class V1_Editions_EditionId_SignInterpretations_SignInterpretationId : RequestObject<
 			SignInterpretationVariantDTO, SignInterpretationCreatedDTO>
 	{

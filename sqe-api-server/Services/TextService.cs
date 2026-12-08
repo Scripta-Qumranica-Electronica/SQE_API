@@ -311,7 +311,12 @@ public class TextService : ITextService
 	{
 		return new LineDataListDTO(
 				(await _textRepo.GetLineIdsAsync(editionUser, fragmentId))
-				.Select(x => new LineDataDTO(x.LineId.GetValueOrDefault(), x.LineName))
+				.Select(x => new LineDataDTO(x.LineId.GetValueOrDefault(), x.LineName)
+				{
+						editorId = x.LineAuthor.GetValueOrDefault()
+						, textFragmentId = fragmentId
+						,
+				})
 				.ToList());
 	}
 

@@ -100,6 +100,9 @@ import {
 	NextSignInterpretationDTO,
 	SignInterpretationBaseDTO,
 	SignInterpretationCreateDTO,
+	SignInterpretationBatchInterpretationDTO,
+	SignInterpretationBatchSignDTO,
+	SignInterpretationBatchCreateDTO,
 	SignInterpretationVariantDTO,
 	SignInterpretationCharacterUpdateDTO,
 	SignInterpretationDTO,
@@ -1380,6 +1383,25 @@ export class SignalRUtilities {
 	 */
     public async postV1EditionsEditionIdSignInterpretations(editionId: number, newSignInterpretation: SignInterpretationCreateDTO): Promise<SignInterpretationCreatedDTO> {
         return await this._connection.invoke('PostV1EditionsEditionIdSignInterpretations', editionId, newSignInterpretation);
+    }
+
+    /**
+	 * Creates a run of signs, in reading order, between the given anchors in one
+	 *	 transaction. Every sign interpretation is stored exactly as submitted: its character,
+	 *	 attributes, ROIs and commentaries; nothing is added or inferred. The first
+	 *	 interpretation of each sign is its main reading, any further ones are variants.
+	 *	 The anchors are only broken when breakPreviousAndNextSignInterpretations is set;
+	 *	 consecutive signs of the run are always linked directly.
+	 *
+	 * @param editionId - ID of the edition being changed
+	 * @param batch - The signs to be added and where to add them
+	 * @returns - 
+	 *	  The created sign interpretations, in the order submitted, and the updated
+	 *	  neighbouring sign interpretations
+	 *	 
+	 */
+    public async postV1EditionsEditionIdSignInterpretationsBatch(editionId: number, batch: SignInterpretationBatchCreateDTO): Promise<SignInterpretationCreatedDTO> {
+        return await this._connection.invoke('PostV1EditionsEditionIdSignInterpretationsBatch', editionId, batch);
     }
 
     /**
