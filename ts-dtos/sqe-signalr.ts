@@ -592,6 +592,19 @@ export class SignalRUtilities {
     }
 
     /**
+	 * Deletes a text fragment together with all its lines and their text. The text fragments
+	 *	 before and after it become neighbours in the order of the text fragments, but their text
+	 *	 is not joined.
+	 *
+	 * @param editionId - Id of the edition
+	 * @param textFragmentId - Id of the text fragment to be deleted
+	 *
+	 */
+    public async deleteV1EditionsEditionIdTextFragmentsTextFragmentId(editionId: number, textFragmentId: number): Promise<void> {
+        return await this._connection.invoke('DeleteV1EditionsEditionIdTextFragmentsTextFragmentId', editionId, textFragmentId);
+    }
+
+    /**
 	 * Retrieves the ids of all Fragments of all fragments in the given edition of a scroll
 	 *
 	 * @param editionId - Id of the edition
@@ -1552,6 +1565,23 @@ export class SignalRUtilities {
 	 */
     public disconnectUpdatedTextFragment(handler: (msg: TextFragmentDataDTO) => void): void {
         this._connection.off('UpdatedTextFragment', handler)
+    }
+
+
+    /**
+	 * Add a listener for when the server broadcasts a text fragment has been deleted
+	 *
+	 */
+    public connectDeletedTextFragment(handler: (msg: DeleteIntIdDTO) => void): void {
+        this._connection.on('DeletedTextFragment', handler)
+    }
+
+    /**
+	 * Remove an existing listener that triggers when the server broadcasts a text fragment has been deleted
+	 *
+	 */
+    public disconnectDeletedTextFragment(handler: (msg: DeleteIntIdDTO) => void): void {
+        this._connection.off('DeletedTextFragment', handler)
     }
 
 

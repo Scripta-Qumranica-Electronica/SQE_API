@@ -50,6 +50,20 @@ public class TextController : ControllerBase
 				, updatedTextFragment);
 
 	/// <summary>
+	///  Deletes a text fragment together with all its lines and their text. The text fragments
+	///  before and after it become neighbours in the order of the text fragments, but their text
+	///  is not joined.
+	/// </summary>
+	/// <param name="editionId">Id of the edition</param>
+	/// <param name="textFragmentId">Id of the text fragment to be deleted</param>
+	[HttpDelete("v1/editions/{editionId}/text-fragments/{textFragmentId}")]
+	public async Task<ActionResult> DeleteTextFragmentById(
+			[FromRoute]   uint editionId
+			, [FromRoute] uint textFragmentId) => await _textService.DeleteTextFragmentByIdAsync(
+			await _userService.GetCurrentUserObjectAsync(editionId, true)
+			, textFragmentId);
+
+	/// <summary>
 	///  Retrieves the ids of all Fragments of all fragments in the given edition of a scroll
 	/// </summary>
 	/// <param name="editionId">Id of the edition</param>

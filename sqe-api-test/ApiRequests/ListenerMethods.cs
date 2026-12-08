@@ -43,5 +43,6 @@ public enum ListenerMethods
 	, CreatedLine
 	, UpdatedLine
 	, DeletedLine
+	, DeletedTextFragment
 	,
 }

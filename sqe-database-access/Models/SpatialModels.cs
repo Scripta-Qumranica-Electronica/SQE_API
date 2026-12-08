@@ -50,8 +50,13 @@ public class SpatialRoi
 public class CharacterAttribute
 {
 	public uint   SignInterpretationAttributeId { get; set; }
+	public uint   AttributeId                   { get; set; }
 	public string AttributeName                 { get; set; }
+	public uint   AttributeValueId              { get; set; }
 	public string AttributeValue                { get; set; }
+	public byte?  Sequence                      { get; set; }
+	public uint   CreatorId                     { get; set; }
+	public uint   EditorId                      { get; set; }
 }
 
 public class CharacterStreamPosition

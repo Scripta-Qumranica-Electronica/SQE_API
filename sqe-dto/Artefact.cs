@@ -18,7 +18,7 @@ public class ArtefactDTO : ArtefactDataDTO
 	[Required]
 	public uint editionId { get; set; }
 
-	[Required]
+	// Null for an artefact without an image
 	public string imagedObjectId { get; set; }
 
 	[Required]

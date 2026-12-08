@@ -348,7 +348,7 @@ export interface ArtefactDataDTO {
 
 export interface ArtefactDTO extends ArtefactDataDTO {
     editionId: number;
-    imagedObjectId: string;
+    imagedObjectId?: string;
     imageId: number;
     artefactDataEditorId: number;
     mask: string;
@@ -740,9 +740,9 @@ export interface ImageStackDTO {
 
 export interface ImagedObjectDTO {
     id: string;
-    recto: ImageStackDTO;
-    verso: ImageStackDTO;
-    artefacts: Array<ArtefactDTO>;
+    recto?: ImageStackDTO;
+    verso?: ImageStackDTO;
+    artefacts?: Array<ArtefactDTO>;
 }
 
 export interface ImagedObjectListDTO {

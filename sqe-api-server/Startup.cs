@@ -272,6 +272,10 @@ public class Startup
 
 									   c.IncludeXmlComments(xmlPath);
 
+									   // Describe the JSON as it is really written
+									   c.SchemaFilter<SerializedJsonSchemaFilter>();
+									   c.RequestBodyFilter<RequiredRequestBodyFilter>();
+
 									   c.AddSecurityDefinition(
 											   "Bearer"
 											   , new OpenApiSecurityScheme

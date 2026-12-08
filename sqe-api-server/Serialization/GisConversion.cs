@@ -170,11 +170,14 @@ public static partial class ExtensionsDTO
 	/// <returns></returns>
 	public static InterpretationAttributeDTO ToDTO(this CharacterAttribute ca) => new()
 	{
-			attributeValueId = ca.SignInterpretationAttributeId
-			,
-
-			// String the two attributes together for custom CSS directives
-			attributeValueString = $"{ca.AttributeName}_{ca.AttributeValue}"
+			interpretationAttributeId = ca.SignInterpretationAttributeId
+			, attributeId = ca.AttributeId
+			, attributeString = ca.AttributeName
+			, attributeValueId = ca.AttributeValueId
+			, attributeValueString = ca.AttributeValue
+			, sequence = ca.Sequence
+			, creatorId = ca.CreatorId
+			, editorId = ca.EditorId
 			,
 	};
 

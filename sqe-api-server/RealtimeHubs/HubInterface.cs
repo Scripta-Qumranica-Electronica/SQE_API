@@ -25,6 +25,13 @@ public interface ISQEClient
 	Task UpdatedTextFragment(TextFragmentDataDTO returnedData);
 
 	/// <summary>
+	///  broadcasts a text fragment has been deleted
+	/// </summary>
+	/// <param name="returnedData">Id of the deleted text fragment</param>
+	/// <returns></returns>
+	Task DeletedTextFragment(DeleteIntIdDTO returnedData);
+
+	/// <summary>
 	///  broadcasts a new text fragment has been created
 	/// </summary>
 	/// <param name="returnedData">Details of the newly created text fragment</param>

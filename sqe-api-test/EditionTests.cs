@@ -1768,6 +1768,34 @@ WHERE e.manuscript_id = @ManuscriptId
 																							   .Select(c => c
 																											   .interpretationRoiId)
 																							   .First())))));
+
+			// The artefacts and the attributes of the characters are fully described
+			var artefacts = request.HttpResponseObject.textFragments
+								   .SelectMany(x => x.lines)
+								   .SelectMany(x => x.artefacts)
+								   .ToList();
+
+			Assert.All(artefacts, x => Assert.False(string.IsNullOrEmpty(x.artefactName)));
+
+			var attributes = artefacts.SelectMany(x => x.characters)
+									  .SelectMany(x => x.attributes)
+									  .ToList();
+
+			Assert.NotEmpty(attributes);
+
+			Assert.All(
+					attributes
+					, x =>
+					  {
+						  Assert.False(string.IsNullOrEmpty(x.attributeString));
+						  Assert.False(string.IsNullOrEmpty(x.attributeValueString));
+						  Assert.False(x.attributeValueString.StartsWith(x.attributeString + "_"));
+						  Assert.NotEqual(0u, x.attributeId);
+						  Assert.NotEqual(0u, x.attributeValueId);
+						  Assert.NotEqual(0u, x.interpretationAttributeId);
+						  Assert.NotEqual(x.interpretationAttributeId, x.attributeValueId);
+						  Assert.NotEqual(0u, x.editorId);
+					  });
 		}
 	}
 }
