@@ -65,6 +65,28 @@ public async Task<TextFragmentDataDTO> PutV1EditionsEditionIdTextFragmentsTextFr
 
 
 /// <summary>
+	///  Deletes a text fragment together with all its lines and their text. The text fragments
+	///  before and after it become neighbours in the order of the text fragments, but their text
+	///  is not joined.
+	/// </summary>
+	/// <param name="editionId">Id of the edition</param>
+	/// <param name="textFragmentId">Id of the text fragment to be deleted</param>
+[Authorize]
+public async Task DeleteV1EditionsEditionIdTextFragmentsTextFragmentId(uint editionId, uint textFragmentId)
+
+    {
+        try
+        {
+              await _textService.DeleteTextFragmentByIdAsync(await _userService.GetCurrentUserObjectAsync(editionId, true), textFragmentId);
+        }
+        catch (ApiException err)
+        {
+            throw new HubException(JsonSerializer.Serialize(new HttpExceptionMiddleware.ApiExceptionError(nameof(err), err.Error, err is IExceptionWithData exceptionWithData ? exceptionWithData.CustomReturnedData : null)));
+        }
+    }
+
+
+/// <summary>
 	///  Retrieves the ids of all Fragments of all fragments in the given edition of a scroll
 	/// </summary>
 	/// <param name="editionId">Id of the edition</param>

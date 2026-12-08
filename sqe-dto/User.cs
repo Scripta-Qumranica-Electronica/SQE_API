@@ -203,7 +203,8 @@ public class DetailedUserTokenDTO : DetailedUserDTO
 
 public class EditorDTO
 {
-	[Required]
+	// Empty where the email address is hidden for privacy
+	[Required(AllowEmptyStrings = true)]
 	public string email { get; set; }
 
 	public string forename     { get; set; }

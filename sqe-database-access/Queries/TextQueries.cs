@@ -30,6 +30,20 @@ WITH RECURSIVE sign_interpretation_ids
 
       UNION
 
+		-- When nothing follows the end sign (the end of the manuscript) it has no position_in_stream
+		-- record of its own, so the recursion below cannot reach it; add it here.
+		SELECT 	NULL, @EndId, NULL, NULL, NULL, @EditionId, NULL, 2147483647
+		FROM DUAL
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM position_in_stream
+				JOIN position_in_stream_owner USING (position_in_stream_id)
+			WHERE position_in_stream.sign_interpretation_id = @EndId
+				AND position_in_stream_owner.edition_id = @EditionId
+		)
+
+      UNION
+
 		SELECT 	position_in_stream.position_in_stream_id,
 				position_in_stream.sign_interpretation_id AS signInterpretationId,
 				position_in_stream.next_sign_interpretation_id,
@@ -207,6 +221,20 @@ WITH RECURSIVE sign_interpretation_ids
 				ON position_in_stream_owner.position_in_stream_id = position_in_stream.position_in_stream_id
 					AND position_in_stream_owner.edition_id = @EditionId
 		WHERE position_in_stream.sign_interpretation_id = @StartId
+
+      UNION
+
+		-- When nothing follows the end sign (the end of the manuscript) it has no position_in_stream
+		-- record of its own, so the recursion below cannot reach it; add it here.
+		SELECT 	NULL, @EndId, NULL, NULL, @EditionId, 2147483647
+		FROM DUAL
+		WHERE NOT EXISTS (
+			SELECT 1
+			FROM position_in_stream
+				JOIN position_in_stream_owner USING (position_in_stream_id)
+			WHERE position_in_stream.sign_interpretation_id = @EndId
+				AND position_in_stream_owner.edition_id = @EditionId
+		)
 
       UNION
 
@@ -558,12 +586,30 @@ WITH RECURSIVE cte_fragment AS (
 SELECT text_fragment_id AS TextFragmentId,
        name AS TextFragmentName,
        cte_fragment.sequence AS Position,
-	   tfdo.edition_editor_id AS EditionEditorId
+	   tfdo.edition_editor_id AS TextFragmentEditorId
 FROM cte_fragment
     JOIN text_fragment_data USING(text_fragment_id)
     JOIN text_fragment_data_owner tfdo USING (text_fragment_data_id)
 WHERE edition_id=@EditionId
 ORDER BY cte_fragment.sequence
+";
+}
+
+/// <summary>
+///  The edition details of a text edition, without any text
+/// </summary>
+internal static class GetTextEditionHeader
+{
+	public const string GetQuery = @"
+SELECT manuscript_data.manuscript_id AS manuscriptId,
+       manuscript_data.name AS editionName,
+       manuscript_data_owner.edition_editor_id AS manuscriptAuthor,
+       edition.copyright_holder AS copyrightHolder,
+       edition.collaborators
+FROM edition
+    JOIN manuscript_data_owner ON manuscript_data_owner.edition_id = edition.edition_id
+    JOIN manuscript_data USING(manuscript_data_id)
+WHERE edition.edition_id = @EditionId
 ";
 }
 

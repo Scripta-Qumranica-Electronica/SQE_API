@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading.Tasks;
+using Dapper;
 using DeepEqual.Syntax;
 using SQE.API.DTO;
 using SQE.ApiTest.ApiRequests;
@@ -1582,6 +1583,594 @@ public partial class WebControllerTest
 			Assert.Equal(lines.lines.Count - 1, updatedLines.lines.Count);
 			Assert.DoesNotContain(updatedLines.lines, x => x.lineId == lastLineId);
 		}
+	}
+
+	/// <summary>
+	///  Builds text from nothing in an edition without text (4Q362): the first text fragment,
+	///  lines, text, then text fragments after and before it, then links them and moves them. The
+	///  terminators must stay valid throughout (start/end of each text fragment, start/end of the
+	///  manuscript), and the sign stream runs from one text fragment into another only where an
+	///  editor has linked them, and never after one of them was moved.
+	/// </summary>
+	[Fact]
+	[Trait("Category", "Text")]
+	public async Task CanCreateTextInEditionWithoutText()
+	{
+		await using (var editionCreator =
+					 new EditionHelpers.EditionCreator(_client, StartConnectionAsync, 1075))
+		{
+			var editionId = await editionCreator.CreateEdition();
+
+			Assert.Empty((await _getEditionTextFragments(editionId, true)).textFragments);
+
+			// The first text fragment comes with one line holding all the terminators
+			var (_, fragment) = await _createTextFragment(editionId, "Frg. 2");
+			await _assertTextTerminatorsAreValid(editionId);
+
+			var lines = await _getEditionTextFragmentLines(editionId, fragment.id, false, true);
+			Assert.Equal(new[] { "1" }, lines.lines.Select(x => x.lineName));
+
+			// Append a line, which becomes the last line
+			var createLine = new Post.V1_Editions_EditionId_TextFragments_TextFragmentId_Lines(
+					editionId
+					, fragment.id
+					, new CreateLineDTO("2", lines.lines.First().lineId));
+
+			await createLine.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			createLine.HttpResponseMessage.EnsureSuccessStatusCode();
+			await _assertTextTerminatorsAreValid(editionId);
+
+			lines = await _getEditionTextFragmentLines(editionId, fragment.id, false, true);
+			Assert.Equal(new[] { "1", "2" }, lines.lines.Select(x => x.lineName));
+
+			// Write text into the new line (between its start and end terminators)
+			var lineRequest = new Get.V1_Editions_EditionId_Lines_LineId(
+					editionId
+					, createLine.HttpResponseObject.lineId);
+
+			await lineRequest.SendAsync(_client, StartConnectionAsync, true);
+			lineRequest.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			var newLineStart = lineRequest.HttpResponseObject.signs.First()
+										  .signInterpretations.First()
+										  .signInterpretationId;
+
+			var newLineEnd = lineRequest.HttpResponseObject.signs.Last()
+										.signInterpretations.First()
+										.signInterpretationId;
+
+			const string newText = " ";
+
+			var diffRequest = new Put.V1_Editions_EditionId_DiffReplaceText(
+					editionId
+					, new DiffReplaceRequestDTO
+					{
+							priorSignInterpretationId = newLineStart
+							, followingSignInterpretationId = newLineEnd
+							, newText = newText
+							,
+					});
+
+			await diffRequest.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			diffRequest.HttpResponseMessage.EnsureSuccessStatusCode();
+			await _assertTextTerminatorsAreValid(editionId);
+
+			var textRequest =
+					new Get.V1_Editions_EditionId_TextFragments_TextFragmentId(editionId, fragment.id);
+
+			await textRequest.SendAsync(_client, StartConnectionAsync, true);
+			textRequest.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			var lineText = string.Concat(
+					textRequest.HttpResponseObject.textFragments.Single()
+							   .lines.Single(x => x.lineName == "2")
+							   .signs.SelectMany(x => x.signInterpretations)
+							   .Select(x => x.character));
+
+			Assert.Equal(newText.Replace(" ", ""), lineText.Replace(" ", ""));
+
+			// Replace the text of the line, which is no longer empty
+			const string replacedText = "";
+
+			diffRequest = new Put.V1_Editions_EditionId_DiffReplaceText(
+					editionId
+					, new DiffReplaceRequestDTO
+					{
+							priorSignInterpretationId = newLineStart
+							, followingSignInterpretationId = newLineEnd
+							, newText = replacedText
+							,
+					});
+
+			await diffRequest.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			diffRequest.HttpResponseMessage.EnsureSuccessStatusCode();
+			await _assertTextTerminatorsAreValid(editionId);
+
+			textRequest =
+					new Get.V1_Editions_EditionId_TextFragments_TextFragmentId(editionId, fragment.id);
+
+			await textRequest.SendAsync(_client, StartConnectionAsync, true);
+			textRequest.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			lineText = string.Concat(
+					textRequest.HttpResponseObject.textFragments.Single()
+							   .lines.Single(x => x.lineName == "2")
+							   .signs.SelectMany(x => x.signInterpretations)
+							   .Select(x => x.character));
+
+			Assert.Equal(replacedText, lineText.Replace(" ", ""));
+
+			// Add a text fragment after the first one and one before it
+			var (_, nextFragment) = await _createTextFragment(
+					editionId
+					, "Frg. 3"
+					, previousTextFragmentId: fragment.id);
+
+			await _assertTextTerminatorsAreValid(editionId);
+
+			var (_, previousFragment) = await _createTextFragment(
+					editionId
+					, "Frg. 1"
+					, nextTextFragmentId: fragment.id);
+
+			await _assertTextTerminatorsAreValid(editionId);
+
+			var textFragments = (await _getEditionTextFragments(editionId, true)).textFragments;
+
+			Assert.Equal(
+					new[] { previousFragment.id, fragment.id, nextFragment.id }
+					, textFragments.Select(x => x.id));
+
+			Assert.All(textFragments, x => Assert.Equal(fragment.editorId, x.editorId));
+			Assert.NotEqual(0u, fragment.editorId);
+
+			var fullText = new Get.V1_Editions_EditionId_FullText(editionId);
+			await fullText.SendAsync(_client, StartConnectionAsync, true);
+			fullText.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			Assert.Equal(
+					new[] { previousFragment.id, fragment.id, nextFragment.id }
+					, fullText.HttpResponseObject.textFragments.Select(x => x.textFragmentId));
+
+			// The text of Frg. 1 runs on into Frg. 2, and that of Frg. 2 into Frg. 3
+			var terminators = await _assertTextTerminatorsAreValid(editionId);
+
+			foreach (var (from, to) in new[]
+					 {
+							 (previousFragment.id, fragment.id), (fragment.id, nextFragment.id),
+					 })
+			{
+				var link = new Post.
+						V1_Editions_EditionId_SignInterpretations_SignInterpretationId_LinkTo_NextSignInterpretationId(
+								editionId
+								, terminators[from].End
+								, terminators[to].Start);
+
+				await link.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+				link.HttpResponseMessage.EnsureSuccessStatusCode();
+			}
+
+			await _assertTextTerminatorsAreValid(
+					editionId
+					, (previousFragment.id, fragment.id)
+					, (fragment.id, nextFragment.id));
+
+			// Deleting the first line moves the text fragment start, and the link into it, to the
+			// next line
+			var deleteLine = new Delete.V1_Editions_EditionId_Lines_LineId(
+					editionId
+					, lines.lines.First().lineId);
+
+			await deleteLine.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			deleteLine.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			await _assertTextTerminatorsAreValid(
+					editionId
+					, (previousFragment.id, fragment.id)
+					, (fragment.id, nextFragment.id));
+
+			lines = await _getEditionTextFragmentLines(editionId, fragment.id, false, true);
+			Assert.Equal(new[] { "2" }, lines.lines.Select(x => x.lineName));
+
+			// Moving Frg. 3 to the front cuts its link, and it now begins the manuscript
+			var move = new Put.V1_Editions_EditionId_TextFragments_TextFragmentId(
+					editionId
+					, nextFragment.id
+					, new UpdateTextFragmentDTO { nextTextFragmentId = previousFragment.id });
+
+			await move.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			move.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			Assert.Equal(
+					new[] { nextFragment.id, previousFragment.id, fragment.id }
+					, (await _getEditionTextFragments(editionId, true)).textFragments.Select(x => x.id));
+
+			await _assertTextTerminatorsAreValid(editionId, (previousFragment.id, fragment.id));
+
+			// Moving Frg. 2 to the front cuts the link into it, and Frg. 1 now ends the manuscript
+			move = new Put.V1_Editions_EditionId_TextFragments_TextFragmentId(
+					editionId
+					, fragment.id
+					, new UpdateTextFragmentDTO { nextTextFragmentId = nextFragment.id });
+
+			await move.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			move.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			Assert.Equal(
+					new[] { fragment.id, nextFragment.id, previousFragment.id }
+					, (await _getEditionTextFragments(editionId, true)).textFragments.Select(x => x.id));
+
+			await _assertTextTerminatorsAreValid(editionId);
+
+			// The only line of a text fragment cannot be deleted
+			deleteLine = new Delete.V1_Editions_EditionId_Lines_LineId(
+					editionId
+					, lines.lines.Single().lineId);
+
+			await deleteLine.SendAsync(
+					_client
+					, StartConnectionAsync
+					, true
+					, shouldSucceed: false
+					, requestRealtime: false);
+			Assert.False(deleteLine.HttpResponseMessage.IsSuccessStatusCode);
+			await _assertTextTerminatorsAreValid(editionId);
+
+			// A new line without a neighbouring line goes to the end of the text fragment
+			createLine = new Post.V1_Editions_EditionId_TextFragments_TextFragmentId_Lines(
+					editionId
+					, fragment.id
+					, new CreateLineDTO("3"));
+
+			await createLine.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			createLine.HttpResponseMessage.EnsureSuccessStatusCode();
+			await _assertTextTerminatorsAreValid(editionId);
+
+			lines = await _getEditionTextFragmentLines(editionId, fragment.id, false, true);
+			Assert.Equal(new[] { "2", "3" }, lines.lines.Select(x => x.lineName));
+
+			// A neighbouring line which does not exist is rejected
+			createLine = new Post.V1_Editions_EditionId_TextFragments_TextFragmentId_Lines(
+					editionId
+					, fragment.id
+					, new CreateLineDTO("4", uint.MaxValue));
+
+			await createLine.SendAsync(
+					_client
+					, StartConnectionAsync
+					, true
+					, shouldSucceed: false
+					, requestRealtime: false);
+
+			Assert.Equal(HttpStatusCode.NotFound, createLine.HttpResponseMessage.StatusCode);
+
+			// Text cannot be written after a sign interpretation which is not in the edition
+			diffRequest = new Put.V1_Editions_EditionId_DiffReplaceText(
+					editionId
+					, new DiffReplaceRequestDTO
+					{
+							priorSignInterpretationId = uint.MaxValue
+							, followingSignInterpretationId = newLineEnd
+							, newText = newText
+							,
+					});
+
+			await diffRequest.SendAsync(
+					_client
+					, StartConnectionAsync
+					, true
+					, shouldSucceed: false
+					, requestRealtime: false);
+
+			Assert.False(diffRequest.HttpResponseMessage.IsSuccessStatusCode);
+			terminators = await _assertTextTerminatorsAreValid(editionId);
+
+			// Deleting a text fragment cuts its links: its neighbours become neighbours in the order
+			// of the text fragments, but their text is not joined
+			foreach (var (from, to) in new[]
+					 {
+							 (fragment.id, nextFragment.id), (nextFragment.id, previousFragment.id),
+					 })
+			{
+				var link = new Post.
+						V1_Editions_EditionId_SignInterpretations_SignInterpretationId_LinkTo_NextSignInterpretationId(
+								editionId
+								, terminators[from].End
+								, terminators[to].Start);
+
+				await link.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+				link.HttpResponseMessage.EnsureSuccessStatusCode();
+			}
+
+			await _assertTextTerminatorsAreValid(
+					editionId
+					, (fragment.id, nextFragment.id)
+					, (nextFragment.id, previousFragment.id));
+
+			var deleteFragment = new Delete.V1_Editions_EditionId_TextFragments_TextFragmentId(
+					editionId
+					, nextFragment.id);
+
+			await deleteFragment.SendAsync(
+					null
+					, StartConnectionAsync
+					, true
+					, requestRealtime: true
+					, listeningFor: deleteFragment.AvailableListeners.DeletedTextFragment);
+
+			Assert.Equal(new[] { nextFragment.id }, deleteFragment.DeletedTextFragment.ids);
+
+			Assert.Equal(
+					new[] { fragment.id, previousFragment.id }
+					, (await _getEditionTextFragments(editionId, true)).textFragments.Select(x => x.id));
+
+			await _assertTextTerminatorsAreValid(editionId);
+
+			// The last remaining text fragment stays in the order
+			deleteFragment = new Delete.V1_Editions_EditionId_TextFragments_TextFragmentId(
+					editionId
+					, fragment.id);
+
+			await deleteFragment.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			deleteFragment.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			Assert.Equal(
+					new[] { previousFragment.id }
+					, (await _getEditionTextFragments(editionId, true)).textFragments.Select(x => x.id));
+
+			await _assertTextTerminatorsAreValid(editionId);
+
+			// A text fragment which is not in the edition cannot be deleted (over HTTP or SignalR)
+			deleteFragment = new Delete.V1_Editions_EditionId_TextFragments_TextFragmentId(
+					editionId
+					, fragment.id);
+
+			await deleteFragment.SendAsync(
+					_client
+					, StartConnectionAsync
+					, true
+					, shouldSucceed: false);
+
+			Assert.Equal(HttpStatusCode.NotFound, deleteFragment.HttpResponseMessage.StatusCode);
+
+			// Without any text fragment the edition still has its (empty) full text
+			deleteFragment = new Delete.V1_Editions_EditionId_TextFragments_TextFragmentId(
+					editionId
+					, previousFragment.id);
+
+			await deleteFragment.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			deleteFragment.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			Assert.Empty((await _getEditionTextFragments(editionId, true)).textFragments);
+			Assert.Empty(await _assertTextTerminatorsAreValid(editionId));
+
+			fullText = new Get.V1_Editions_EditionId_FullText(editionId);
+			await fullText.SendAsync(_client, StartConnectionAsync, true);
+			fullText.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			Assert.Empty(fullText.HttpResponseObject.textFragments);
+			Assert.False(string.IsNullOrEmpty(fullText.HttpResponseObject.licence));
+			Assert.False(string.IsNullOrEmpty(fullText.HttpResponseObject.editionName));
+		}
+	}
+
+	/// <summary>
+	///  Text fragments without any text (the import left some behind; the API no longer creates
+	///  them) are skipped when placing the manuscript terminators, and get the terminators with
+	///  their first line.
+	/// </summary>
+	[Fact]
+	[Trait("Category", "Text")]
+	public async Task CanAddTextToTextFragmentsWithoutText()
+	{
+		await using (var editionCreator =
+					 new EditionHelpers.EditionCreator(_client, StartConnectionAsync, 1075))
+		{
+			var editionId = await editionCreator.CreateEdition();
+
+			var (_, first) = await _createTextFragment(editionId, "Frg. 1");
+
+			var (_, second) = await _createTextFragment(
+					editionId
+					, "Frg. 2"
+					, previousTextFragmentId: first.id);
+
+			// Take the text fragment and manuscript terminators off both text fragments, which leaves
+			// them without any text the API can reach
+			await using (var conn = await _db.OpenNewConnectionAsync())
+			{
+				await conn.ExecuteAsync(
+						@"DELETE sign_interpretation_attribute_owner
+						  FROM sign_interpretation_attribute_owner
+						    JOIN sign_interpretation_attribute USING (sign_interpretation_attribute_id)
+						    JOIN sign_interpretation USING (sign_interpretation_id)
+						    JOIN line_to_sign USING (sign_id)
+						    JOIN text_fragment_to_line USING (line_id)
+						    JOIN text_fragment_to_line_owner
+						      ON text_fragment_to_line_owner.text_fragment_to_line_id = text_fragment_to_line.text_fragment_to_line_id
+						      AND text_fragment_to_line_owner.edition_id = @EditionId
+						  WHERE sign_interpretation_attribute_owner.edition_id = @EditionId
+						    AND sign_interpretation_attribute.attribute_value_id BETWEEN 12 AND 15
+						    AND text_fragment_to_line.text_fragment_id IN @TextFragmentIds"
+						, new
+						{
+								EditionId = editionId
+								, TextFragmentIds = new[] { first.id, second.id }
+								,
+						});
+			}
+
+			Assert.Empty((await _getEditionTextFragmentLines(editionId, first.id, false, true)).lines);
+			Assert.Empty((await _getEditionTextFragmentLines(editionId, second.id, false, true)).lines);
+
+			// They are read without lines, alone and in the full text
+			var textRequest =
+					new Get.V1_Editions_EditionId_TextFragments_TextFragmentId(editionId, first.id);
+
+			await textRequest.SendAsync(_client, StartConnectionAsync, true);
+			textRequest.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			var textFragment = textRequest.HttpResponseObject.textFragments.Single();
+			Assert.Equal(first.id, textFragment.textFragmentId);
+			Assert.Equal("Frg. 1", textFragment.textFragmentName);
+			Assert.Empty(textFragment.lines);
+			Assert.False(string.IsNullOrEmpty(textRequest.HttpResponseObject.licence));
+
+			var fullText = new Get.V1_Editions_EditionId_FullText(editionId);
+			await fullText.SendAsync(_client, StartConnectionAsync, true);
+			fullText.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			Assert.Equal(
+					new[] { first.id, second.id }
+					, fullText.HttpResponseObject.textFragments.Select(x => x.textFragmentId));
+
+			Assert.All(fullText.HttpResponseObject.textFragments, x => Assert.Empty(x.lines));
+
+			// A text fragment which is not in the edition is not found
+			textRequest = new Get.V1_Editions_EditionId_TextFragments_TextFragmentId(
+					editionId
+					, uint.MaxValue);
+
+			await textRequest.SendAsync(_client, StartConnectionAsync, true, shouldSucceed: false);
+			Assert.Equal(HttpStatusCode.NotFound, textRequest.HttpResponseMessage.StatusCode);
+
+			// Without any text the manuscript has no start or end
+			var move = new Put.V1_Editions_EditionId_TextFragments_TextFragmentId(
+					editionId
+					, second.id
+					, new UpdateTextFragmentDTO { nextTextFragmentId = first.id });
+
+			await move.SendAsync(_client, StartConnectionAsync, true, requestRealtime: false);
+			move.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			await using (var conn = await _db.OpenNewConnectionAsync())
+			{
+				Assert.Equal(
+						0
+						, await conn.ExecuteScalarAsync<long>(
+								@"SELECT COUNT(*)
+								  FROM sign_interpretation_attribute
+								    JOIN sign_interpretation_attribute_owner USING (sign_interpretation_attribute_id)
+								  WHERE edition_id = @EditionId AND attribute_value_id IN (14, 15)"
+								, new { EditionId = editionId }));
+			}
+
+			// The first line of the last text fragment makes it begin and end the manuscript
+			foreach (var (textFragmentId, expectedWithText) in new[]
+					 {
+							 (first.id, new[] { first.id }), (second.id, new[] { second.id, first.id }),
+					 })
+			{
+				var createLine = new Post.V1_Editions_EditionId_TextFragments_TextFragmentId_Lines(
+						editionId
+						, textFragmentId
+						, new CreateLineDTO("1"));
+
+				await createLine.SendAsync(
+						_client
+						, StartConnectionAsync
+						, true
+						, requestRealtime: false);
+
+				createLine.HttpResponseMessage.EnsureSuccessStatusCode();
+
+				var terminators = await _assertTextTerminatorsAreValid(editionId);
+				Assert.Equal(expectedWithText.OrderBy(x => x), terminators.Keys.OrderBy(x => x));
+			}
+		}
+	}
+
+	/// <summary>
+	///  Asserts that every text fragment of the edition with text has exactly one start and one end
+	///  terminator, that the first (last) of them alone carries the manuscript start (end)
+	///  terminator, and that the sign stream leads from the end of one text fragment to the start
+	///  of another exactly for the given pairs of text fragments.
+	/// </summary>
+	/// <returns>The start and end terminator of each text fragment with text</returns>
+	private async Task<Dictionary<uint, (uint Start, uint End)>> _assertTextTerminatorsAreValid(
+			uint                                 editionId
+			, params (uint From, uint To)[] linkedTextFragments)
+	{
+		var fragmentIds = (await _getEditionTextFragments(editionId, true))
+						  .textFragments.Select(x => x.id)
+						  .ToList();
+
+		await using var conn = await _db.OpenNewConnectionAsync();
+
+		var terminators = (await conn.QueryAsync<(uint TextFragmentId, uint SignInterpretationId,
+						uint AttributeValueId)>(
+						@"SELECT text_fragment_to_line.text_fragment_id,
+						         sign_interpretation_attribute.sign_interpretation_id,
+						         sign_interpretation_attribute.attribute_value_id
+						  FROM sign_interpretation_attribute
+						    JOIN sign_interpretation_attribute_owner USING (sign_interpretation_attribute_id)
+						    JOIN sign_interpretation USING (sign_interpretation_id)
+						    JOIN line_to_sign USING (sign_id)
+						    JOIN line_to_sign_owner
+						      ON line_to_sign_owner.line_to_sign_id = line_to_sign.line_to_sign_id
+						      AND line_to_sign_owner.edition_id = @EditionId
+						    JOIN text_fragment_to_line USING (line_id)
+						    JOIN text_fragment_to_line_owner
+						      ON text_fragment_to_line_owner.text_fragment_to_line_id = text_fragment_to_line.text_fragment_to_line_id
+						      AND text_fragment_to_line_owner.edition_id = @EditionId
+						  WHERE sign_interpretation_attribute_owner.edition_id = @EditionId
+						    AND sign_interpretation_attribute.attribute_value_id BETWEEN 12 AND 15"
+						, new { EditionId = editionId }))
+				.ToList();
+
+		fragmentIds = fragmentIds.Where(id => terminators.Any(x => x.TextFragmentId == id)).ToList();
+
+		// Without any text there is nothing to terminate
+		if (!fragmentIds.Any())
+		{
+			Assert.Empty(terminators);
+
+			return new Dictionary<uint, (uint Start, uint End)>();
+		}
+
+		uint TerminatorOf(uint textFragmentId, uint attributeValueId)
+			=> terminators.Single(x => (x.TextFragmentId == textFragmentId)
+									   && (x.AttributeValueId == attributeValueId))
+						  .SignInterpretationId;
+
+		// One manuscript start and end, on the first and last text fragment
+		Assert.Equal(
+				TerminatorOf(fragmentIds.First(), 12)
+				, terminators.Single(x => x.AttributeValueId == 14).SignInterpretationId);
+
+		Assert.Equal(
+				TerminatorOf(fragmentIds.Last(), 13)
+				, terminators.Single(x => x.AttributeValueId == 15).SignInterpretationId);
+
+		var fragmentTerminators = fragmentIds.ToDictionary(
+				x => x
+				, x => (Start: TerminatorOf(x, 12), End: TerminatorOf(x, 13)));
+
+		Assert.All(fragmentTerminators.Values, x => Assert.NotEqual(x.Start, x.End));
+
+		var links = (await conn.QueryAsync<(uint From, uint To)>(
+						@"SELECT sign_interpretation_id, next_sign_interpretation_id
+						  FROM position_in_stream
+						    JOIN position_in_stream_owner USING (position_in_stream_id)
+						  WHERE position_in_stream_owner.edition_id = @EditionId
+						    AND sign_interpretation_id IN @Ends
+						    AND next_sign_interpretation_id IN @Starts"
+						, new
+						{
+								EditionId = editionId
+								, Ends = fragmentTerminators.Values.Select(x => x.End)
+								, Starts = fragmentTerminators.Values.Select(x => x.Start)
+								,
+						}))
+				.Select(link => (
+						From: fragmentTerminators.Single(x => x.Value.End == link.From).Key
+						, To: fragmentTerminators.Single(x => x.Value.Start == link.To).Key))
+				.OrderBy(x => x)
+				.ToList();
+
+		Assert.Equal(linkedTextFragments.OrderBy(x => x), links);
+
+		return fragmentTerminators;
 	}
 
 	private async Task<LineDataListDTO> _getEditionTextFragmentLines(

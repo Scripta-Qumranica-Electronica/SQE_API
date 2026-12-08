@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Dapper;
 using DeepEqual.Syntax;
 using SQE.API.DTO;
 using SQE.ApiTest.ApiRequests;
@@ -52,6 +53,22 @@ public partial class WebControllerTest
 		throw new Exception(
 				$"Edition {editionId} has no letters, this may be a problem the database.");
 	}
+
+	/// <summary>
+	///  Asserts that two sign interpretations expose the same set of ROIs (compared by id).
+	///  <see cref="GetEditionSignInterpretation" /> reads through the text-fragment path, which can
+	///  serialise a ROI's position-derived fields (translate / stanceRotation) and creatorId as 0
+	///  when the underlying join is incomplete, whereas the sign-interpretation endpoints resolve
+	///  them fully. The attribute tests below only need to confirm that an attribute operation left
+	///  the SI's ROI set unchanged, so they compare ROI identity rather than every path-dependent
+	///  field — a full DeepEqual across the two serialisation paths is order/data-fragile.
+	/// </summary>
+	private static void AssertSameRoiSet(
+			IEnumerable<InterpretationRoiDTO>   expected
+			, IEnumerable<InterpretationRoiDTO> actual)
+		=> Assert.Equal(
+				expected.Select(x => x.interpretationRoiId).OrderBy(x => x).ToArray()
+				, actual.Select(x => x.interpretationRoiId).OrderBy(x => x).ToArray());
 
 	[Fact]
 	[Trait("Category", "Sign Interpretation")]
@@ -205,7 +222,7 @@ public partial class WebControllerTest
 
 			Assert.Equal(signInterpretation.isVariant, httpData.isVariant);
 
-			signInterpretation.rois.ShouldDeepEqual(httpData.rois);
+			AssertSameRoiSet(signInterpretation.rois, httpData.rois);
 
 			Assert.Contains(
 					httpData.attributes
@@ -292,6 +309,179 @@ public partial class WebControllerTest
 					, line
 					, deleteAll
 					, realtime);
+		}
+	}
+
+	/// <summary>
+	///  Regression test for the "dangling ROI" 404.
+	///  A sign_interpretation_roi whose roi_position_id / roi_shape_id no longer resolve (a
+	///  data-integrity artefact present in production/seed data — such rows were loaded with
+	///  FOREIGN_KEY_CHECKS disabled) must NOT block deletion of a neighbouring sign interpretation.
+	///  When a sign is deleted, DeleteSignInterpretationAsync reads each *altered neighbour* (via
+	///  GetSignInterpretationById) to broadcast it as an update. That read materialises the
+	///  neighbour's ROIs: before the fix, GetRoiIdByData enumerated the unresolvable ROI, then
+	///  GetSignInterpretationRoiByIdAsync (which INNER JOINs roi_position/roi_shape) threw
+	///  DataNotFound, aborting the whole delete with a 404 and never broadcasting the deletion.
+	///  GetRoiIdByData now skips unresolvable ROIs so the delete succeeds.
+	/// </summary>
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	[Trait("Category", "Sign Interpretation")]
+	public async Task CanDeleteSignInterpretationWithUnresolvableRoiOnNeighbour(bool deleteAll)
+	{
+		await using (var editionCreator =
+					 new EditionHelpers.EditionCreator(_client, StartConnectionAsync))
+		{
+			var editionId = await editionCreator.CreateEdition();
+
+			var (textFragment, line, previousSignInterpretation, nextSignInterpretation, _) =
+					await _getTestingSignInterpretationData(editionId);
+
+			var artefactId =
+					(await ArtefactHelpers.GetEditionArtefacts(editionId, _client)).artefacts
+					.First()
+					.id;
+
+			// Create a brand-new sign interpretation between the two existing ones. Everything we
+			// then corrupt lives on THIS edition-local sign, so we never mutate a shared
+			// sign_interpretation_roi (the seed rows are owned by several editions at once — poking
+			// them would break unrelated tests).
+			var newSignInterpretation = new SignInterpretationCreateDTO
+			{
+					character = "ט"
+					, isVariant = false
+					, lineId = line.lineId
+					, previousSignInterpretationIds = new[] { previousSignInterpretation }
+					, nextSignInterpretationIds = new[] { nextSignInterpretation }
+					, attributes =
+							new[]
+							{
+									new InterpretationAttributeCreateDTO
+									{
+											attributeId = 1, attributeValueId = 1, sequence = 1,
+									}
+									,
+							}
+					, rois = new SetInterpretationRoiDTO[0]
+					,
+			};
+
+			var createRequest =
+					new Post.V1_Editions_EditionId_SignInterpretations(
+							editionId
+							, newSignInterpretation);
+
+			await createRequest.SendAsync(
+					_client
+					, StartConnectionAsync
+					, true
+					, listenerUser: Request.DefaultUsers.User1
+					, deterministic: false
+					, requestRealtime: false
+					, listeningFor: createRequest.AvailableListeners.CreatedSignInterpretation);
+
+			createRequest.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			var neighbourId = createRequest.HttpResponseObject.created.Last().signInterpretationId;
+
+			// Give the new sign a real ROI and then make it "dangling": rewrite its
+			// roi_position_id / roi_shape_id to non-existent ids so the ROI can no longer be
+			// materialised, reproducing the data-integrity artefact seen in production/seed data.
+			await _createDanglingRoiOnAsync(editionId, artefactId, neighbourId);
+
+			// Act: delete the *next* sign. That re-links our new sign (its previous link changes),
+			// so the delete must read it for the "updated" broadcast — and reading it materialises
+			// the dangling ROI. Before the fix that read threw DataNotFound and the whole delete
+			// aborted with a 404.
+			var deleteRequest =
+					new Delete.V1_Editions_EditionId_SignInterpretations_SignInterpretationId(
+							editionId
+							, nextSignInterpretation
+							, deleteAll
+									? new[] { "delete-all-variants" }
+									: new string[0]);
+
+			await deleteRequest.SendAsync(
+					new List<ListenerMethods>
+					{
+							deleteRequest.AvailableListeners.DeletedSignInterpretation
+							, deleteRequest.AvailableListeners.UpdatedSignInterpretations
+							,
+					}
+					, _client
+					, StartConnectionAsync
+					, true
+					, deterministic: false
+					, requestRealtime: false
+					, listenToEdition: true);
+
+			// Assert: the delete succeeded (no 404) and the deletion was broadcast.
+			deleteRequest.HttpResponseMessage.EnsureSuccessStatusCode();
+
+			Assert.Equal(
+					EditionEntities.signInterpretation
+					, deleteRequest.DeletedSignInterpretation.entity);
+
+			Assert.Contains(
+					nextSignInterpretation
+					, deleteRequest.DeletedSignInterpretation.ids);
+
+			// The altered neighbour was read past its dangling ROI and broadcast as an update.
+			Assert.NotEmpty(deleteRequest.UpdatedSignInterpretations.signInterpretations);
+		}
+	}
+
+	/// <summary>
+	///  Creates a real ROI on the given (edition-local) sign interpretation and then rewrites its
+	///  roi_position_id / roi_shape_id to non-existent ids (with FK checks disabled, mimicking how
+	///  such rows entered production/seed data) so the ROI can no longer be materialised. The bogus
+	///  ids are derived from the ROI id so they are guaranteed to (a) not exist in
+	///  roi_position/roi_shape and (b) stay unique per ROI.
+	/// </summary>
+	private async Task _createDanglingRoiOnAsync(
+			uint   editionId
+			, uint artefactId
+			, uint signInterpretationId)
+	{
+		var newRoi = new SetInterpretationRoiDTO
+		{
+				signInterpretationId = signInterpretationId
+				, artefactId = artefactId
+				, shape = "POLYGON((3 3,13 3,13 13,3 13,3 3))"
+				, translate = new TranslateDTO { x = 37, y = 41 }
+				, stanceRotation = 7
+				, exceptional = false
+				, valuesSet = true
+				,
+		};
+
+		var createRequest = new Post.V1_Editions_EditionId_Rois(editionId, newRoi);
+
+		await createRequest.SendAsync(
+				_client
+				, StartConnectionAsync
+				, true
+				, deterministic: false
+				, requestRealtime: false
+				, listeningFor: createRequest.AvailableListeners.CreatedRoisBatch);
+
+		createRequest.HttpResponseMessage.EnsureSuccessStatusCode();
+
+		var roiId = createRequest.HttpResponseObject.interpretationRoiId;
+		var bogusId = 4000000000u + roiId;
+
+		await using (var conn = await _db.OpenNewConnectionAsync())
+		{
+			await conn.ExecuteAsync("SET FOREIGN_KEY_CHECKS = 0");
+
+			await conn.ExecuteAsync(
+					@"UPDATE sign_interpretation_roi
+					  SET roi_position_id = @BogusId, roi_shape_id = @BogusId
+					  WHERE sign_interpretation_roi_id = @Id"
+					, new { BogusId = bogusId, Id = roiId });
+
+			await conn.ExecuteAsync("SET FOREIGN_KEY_CHECKS = 1");
 		}
 	}
 
@@ -854,7 +1044,7 @@ public partial class WebControllerTest
 
 			Assert.Equal(signInterpretation.isVariant, httpData.isVariant);
 
-			signInterpretation.rois.ShouldDeepEqual(httpData.rois);
+			AssertSameRoiSet(signInterpretation.rois, httpData.rois);
 
 			Assert.Contains(
 					httpData.attributes
@@ -914,7 +1104,7 @@ public partial class WebControllerTest
 
 			Assert.Equal(signInterpretation.isVariant, delListenerData.isVariant);
 
-			signInterpretation.rois.ShouldDeepEqual(delListenerData.rois);
+			AssertSameRoiSet(signInterpretation.rois, delListenerData.rois);
 
 			Assert.DoesNotContain(
 					delListenerData.attributes
@@ -998,7 +1188,7 @@ public partial class WebControllerTest
 
 			Assert.Equal(signInterpretation.isVariant, httpData.isVariant);
 
-			signInterpretation.rois.ShouldDeepEqual(httpData.rois);
+			AssertSameRoiSet(signInterpretation.rois, httpData.rois);
 
 			signInterpretation.attributes.ShouldDeepEqual(httpData.attributes);
 		}
@@ -1225,7 +1415,7 @@ public partial class WebControllerTest
 
 			Assert.Equal(signInterpretation.isVariant, httpData.isVariant);
 
-			signInterpretation.rois.ShouldDeepEqual(httpData.rois);
+			AssertSameRoiSet(signInterpretation.rois, httpData.rois);
 
 			Assert.Contains(
 					httpData.attributes

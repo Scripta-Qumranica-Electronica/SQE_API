@@ -370,6 +370,18 @@ public class PositionDataRequestHelper
 	{
 		var requests = new List<MutationRequest>();
 
+		// A text fragment that is alone in its edition has nothing to pair with; it is stored as
+		// (text_fragment_id, NULL) so that the text fragment stream still lists it.
+		if (_streamType == StreamType.TextFragmentStream
+			&& (_itemIds.Count == 1)
+			&& !AnchorsBefore.Any()
+			&& !AnchorsAfter.Any())
+		{
+			await _addRequestForCreatingPairAsync(requests, _itemIds.First(), null);
+
+			return requests;
+		}
+
 		//Create a path of all items if there are more than one
 		if (_itemIds.Count > 1)
 		{
@@ -399,9 +411,10 @@ public class PositionDataRequestHelper
 	private async Task _addRequestForCreatingPairAsync(
 			ICollection<MutationRequest> requests
 			, uint                       itemId
-			, uint                       nextItemId)
+			, uint?                      nextItemId)
 	{
-		if (await _getExistingPairAsync(itemId, nextItemId) == null)
+		if (!nextItemId.HasValue
+			|| await _getExistingPairAsync(itemId, nextItemId.Value) == null)
 		{
 			requests.Add(
 					new MutationRequest(
@@ -421,6 +434,11 @@ public class PositionDataRequestHelper
 	{
 		List<PositionDataPair> pairs;
 
+		// Without any anchors (e.g. the first text fragment of an edition) there is nothing to disconnect
+		if (!AnchorsBefore.Any()
+			&& !AnchorsAfter.Any())
+			return new List<MutationRequest>();
+
 		if (AnchorsBefore.Any()
 			&& AnchorsAfter.Any())
 			pairs = await _getExistingPairsAsync(AnchorsBefore, AnchorsAfter);
@@ -428,7 +446,9 @@ public class PositionDataRequestHelper
 		{
 			pairs = await _getExistingPairsFromItemsAsync(AnchorsBefore);
 
-			AnchorsAfter.AddRange(pairs.Select(p => p.NextItemId));
+			// A NULL next item (read as 0) only marks a lone text fragment; its row is deleted
+			// but it is no neighbour.
+			AnchorsAfter.AddRange(pairs.Where(p => p.NextItemId != 0).Select(p => p.NextItemId));
 		}
 		else
 		{
@@ -783,7 +803,7 @@ public class PositionDataRequestHelper
 	/// <param name="itemId"></param>
 	/// <param name="nextItemId"></param>
 	/// <returns>Dynamic parameters object</returns>
-	private DynamicParameters _createMutationRequestParameters(uint itemId, uint nextItemId)
+	private DynamicParameters _createMutationRequestParameters(uint itemId, uint? nextItemId)
 	{
 		var parameters = new DynamicParameters();
 		parameters.Add(_itemNameAt, itemId);
@@ -847,6 +867,9 @@ public class PositionDataRequestHelper
                 WHERE  {
 					_itemName
 				} = @ItemId
+                    AND {
+						_nextName
+					} IS NOT NULL
                     AND edition_id=@EditionId";
 
 		var parameters = new DynamicParameters();

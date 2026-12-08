@@ -18,13 +18,12 @@ public class ImagedObjectDTO
 	[Required]
 	public string id { get; set; }
 
-	[Required]
+	// Null for a side without images
 	public ImageStackDTO recto { get; set; }
 
-	[Required]
 	public ImageStackDTO verso { get; set; }
 
-	[Required]
+	// Null unless the artefacts were requested
 	public List<ArtefactDTO> artefacts { get; set; }
 }
 

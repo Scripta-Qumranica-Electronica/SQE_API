@@ -54,6 +54,11 @@ public interface ITextService
 			, UpdateTextFragmentDTO updatedFragment
 			, string                clientId = null);
 
+	Task<NoContentResult> DeleteTextFragmentByIdAsync(
+			UserInfo editionUser
+			, uint   textFragmentId
+			, string clientId = null);
+
 	Task<DiffReplaceResponseDTO> DiffReplaceText(
 			UserInfo                editionUser
 			, DiffReplaceRequestDTO newTextData
@@ -142,6 +147,27 @@ public class TextService : ITextService
 		return new NoContentResult();
 	}
 
+	public async Task<NoContentResult> DeleteTextFragmentByIdAsync(
+			UserInfo editionUser
+			, uint   textFragmentId
+			, string clientId = null)
+	{
+		await _textRepo.RemoveTextFragmentAsync(editionUser, textFragmentId);
+
+		// Broadcast the change to all subscribers of the editionId. Exclude the client (not the user), which
+		// made the request, that client directly received the response.
+		await _hubContext.Clients.GroupExcept(editionUser.EditionId.ToString(), clientId)
+						 .DeletedTextFragment(
+								 new DeleteIntIdDTO
+								 {
+										 entity = EditionEntities.textFragment
+										 , ids = new List<uint> { textFragmentId }
+										 ,
+								 });
+
+		return new NoContentResult();
+	}
+
 	public async Task<LineDataDTO> CreateLineAsync(
 			UserInfo        editionUser
 			, uint          textFragmentId
@@ -180,6 +206,8 @@ public class TextService : ITextService
 						  };
 
 		var response = newLineData.ToDTO();
+		// Carry the parent fragment so realtime receivers can attach the new line to it.
+		response.textFragmentId = textFragmentId;
 
 		// Broadcast the change to all subscribers of the editionId. Exclude the client (not the user), which
 		// made the request, that client directly received the response.
@@ -207,12 +235,18 @@ public class TextService : ITextService
 
 		var edition = await _textRepo.GetTextFragmentByIdAsync(editionUser, fragmentId);
 
-		if (edition.manuscriptId == 0) // TODO: describe missing data better here.
+		// A text fragment of the edition without any text is returned without lines
+		if (edition.manuscriptId == 0)
 		{
-			throw new StandardExceptions.DataNotFoundException(
-					"text textFragmentName"
-					, fragmentId
-					, "text_fragment_id");
+			var textFragment = (await _textRepo.GetFragmentDataAsync(editionUser))
+							   .FirstOrDefault(x => x.TextFragmentId == fragmentId)
+							   ?? throw new StandardExceptions.DataNotFoundException(
+									   "text fragment"
+									   , fragmentId
+									   , "text_fragment_id");
+
+			edition = await _textRepo.GetTextEditionHeaderAsync(editionUser);
+			edition.fragments.Add(textFragment);
 		}
 
 		var response = _textEditionToDTO(edition, editionEditors);
@@ -243,16 +277,16 @@ public class TextService : ITextService
 		// Can we be faster?
 		var textFragments = await GetFragmentDataAsync(editionUser);
 
-		var response = await GetFragmentByIdAsync(
-				editionUser
-				, textFragments.textFragments.First().id);
+		// The edition details come without text, so an edition without text fragments has them too
+		var response = _textEditionToDTO(
+				await _textRepo.GetTextEditionHeaderAsync(editionUser)
+				, await _userRepo.GetEditionEditorsAsync(editionUser.EditionId.Value));
 
-		var otherFrags = new List<TextEditionDTO>(textFragments.textFragments.Count - 1);
-
-		foreach (var textFragment in textFragments.textFragments.Skip(1))
-			otherFrags.Add(await GetFragmentByIdAsync(editionUser, textFragment.id));
-
-		response.textFragments.AddRange(otherFrags.SelectMany(x => x.textFragments));
+		foreach (var textFragment in textFragments.textFragments)
+		{
+			response.textFragments.AddRange(
+					(await GetFragmentByIdAsync(editionUser, textFragment.id)).textFragments);
+		}
 
 		return response;
 	}

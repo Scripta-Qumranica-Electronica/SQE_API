@@ -114,8 +114,11 @@ public async Task<InterpretationRoiDTOList> GetV1EditionsEditionIdArtefactsArtef
 	/// </summary>
 	/// <param name="editionId">Unique Id of the desired edition</param>
 	/// <param name="optional">Add "masks" to include artefact polygons and "images" to include image data</param>
+	// Each artefact optionally carries its master image URL + IIIF manifest when
+	// "images" is requested (ExtendedArtefactListDTO); those fields are omitted
+	// otherwise, so the plain listing is unchanged.
 [AllowAnonymous]
-public async Task<ArtefactListDTO> GetV1EditionsEditionIdArtefacts(uint editionId, List<string> optional)
+public async Task<ExtendedArtefactListDTO> GetV1EditionsEditionIdArtefacts(uint editionId, List<string> optional)
 
     {
         try
@@ -168,12 +171,12 @@ public async Task<ArtefactTextFragmentMatchListDTO> GetV1EditionsEditionIdArtefa
 	/// <param name="editionId">Unique Id of the desired edition</param>
 	/// <param name="payload">An UpdateArtefactDTO with the desired alterations to the artefact</param>
 [Authorize]
-public async Task<ArtefactDTO> PutV1EditionsEditionIdArtefactsArtefactId(uint editionId, uint artefactId, UpdateArtefactDTO payload)
+public async Task<ArtefactDTO> PutV1EditionsEditionIdArtefactsArtefactId(uint editionId, uint artefactId, UpdateArtefactDTO payload, string operationId)
 
     {
         try
         {
-             return  await _artefactService.UpdateArtefactAsync(await _userService.GetCurrentUserObjectAsync(editionId, true), artefactId, payload);
+             return  await _artefactService.UpdateArtefactAsync(await _userService.GetCurrentUserObjectAsync(editionId, true), artefactId, payload, operationId: operationId);
         }
         catch (ApiException err)
         {

@@ -12,10 +12,11 @@ using SQE.DatabaseAccess.Models;
 
 namespace SQE.DatabaseAccess.Helpers;
 
-public interface IDatabaseAccessor
+// IDisposable, so that the DI container disposes the request-scoped accessor at the end of each
+// request. Otherwise a transaction left open by an exception keeps its locks until the server
+// drops the orphaned connection.
+public interface IDatabaseAccessor : IDisposable
 {
-	void Dispose();
-
 	/// <summary>
 	///  True when a transaction is currently open on this accessor (including a nested one).
 	///  Used to keep the retry policy at the transaction boundary: individual statements must not
@@ -106,10 +107,14 @@ public class DatabaseAccessor(IDatabaseManager dbm, IDatabaseWriter dbw) : IData
 
 	public void Dispose()
 	{
+		// Disposing an uncommitted transaction rolls it back. Dispose may be called more than once
+		// (by the retry decorator and by the DI container), so leave the accessor reusable.
 		_transaction?.Dispose();
+		_transaction = null;
+		_transactionNest = 0;
 		_connection?.Close();
 		_connection?.Dispose();
-		_transactionLock.Dispose();
+		_connection = null;
 	}
 
 	public void BeginTransaction()

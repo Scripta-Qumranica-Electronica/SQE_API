@@ -81,6 +81,71 @@ public static partial class Delete
 			public ListenerMethods DeletedLine = ListenerMethods.DeletedLine;
 		}
 	}
+
+	public class V1_Editions_EditionId_TextFragments_TextFragmentId
+			: RequestObject<EmptyInput, EmptyOutput>
+	{
+		private readonly uint _editionId;
+		private readonly uint _textFragmentId;
+
+		/// <summary>
+		///  Deletes a text fragment together with all its lines and their text
+		/// </summary>
+		/// <param name="editionId">Id of the edition</param>
+		/// <param name="textFragmentId">Id of the text fragment to be deleted</param>
+		public V1_Editions_EditionId_TextFragments_TextFragmentId(
+				uint   editionId
+				, uint textFragmentId)
+		{
+			_editionId = editionId;
+			_textFragmentId = textFragmentId;
+			AvailableListeners = new Listeners();
+
+			_listenerDict.Add(
+					ListenerMethods.DeletedTextFragment
+					, (DeletedTextFragmentIsNull, DeletedTextFragmentListener));
+		}
+
+		public Listeners AvailableListeners { get; }
+
+		public DeleteIntIdDTO DeletedTextFragment { get; private set; }
+
+		private void DeletedTextFragmentListener(HubConnection signalrListener)
+			=> signalrListener.On<DeleteIntIdDTO>(
+					"DeletedTextFragment"
+					, receivedData => DeletedTextFragment = receivedData);
+
+		private bool DeletedTextFragmentIsNull() => DeletedTextFragment == null;
+
+		protected override string HttpPath() => RequestPath
+												.Replace(
+														"/edition-id"
+														, $"/{
+															HttpUtility.UrlEncode(
+																	_editionId.ToString())
+														}")
+												.Replace(
+														"/text-fragment-id"
+														, $"/{
+															HttpUtility.UrlEncode(
+																	_textFragmentId.ToString())
+														}");
+
+		public override Func<HubConnection, Task<T>> SignalrRequest<T>()
+		{
+			return signalR => signalR.InvokeAsync<T>(
+					SignalrRequestString()
+					, _editionId
+					, _textFragmentId);
+		}
+
+		public override uint? GetEditionId() => _editionId;
+
+		public class Listeners
+		{
+			public ListenerMethods DeletedTextFragment = ListenerMethods.DeletedTextFragment;
+		}
+	}
 }
 
 public static partial class Get

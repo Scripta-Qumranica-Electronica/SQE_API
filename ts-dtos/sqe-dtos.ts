@@ -90,6 +90,7 @@ export interface TextFragmentDTO {
 export interface LineDataDTO extends UpdateLineDTO {
     lineId: number;
     editorId: number;
+    textFragmentId: number;
 }
 
 export interface LineDataListDTO {
@@ -347,7 +348,7 @@ export interface ArtefactDataDTO {
 
 export interface ArtefactDTO extends ArtefactDataDTO {
     editionId: number;
-    imagedObjectId: string;
+    imagedObjectId?: string;
     imageId: number;
     artefactDataEditorId: number;
     mask: string;
@@ -357,11 +358,13 @@ export interface ArtefactDTO extends ArtefactDataDTO {
     artefactPlacementEditorId?: number;
     side: SideDesignation;
     statusMessage?: string;
+    operationId?: string;
 }
 
 export interface ExtendedArtefactDTO extends ArtefactDTO {
     url?: string;
-    ppi: number;
+    ppi?: number;
+    imageManifest?: string;
 }
 
 export interface ArtefactListDTO {
@@ -389,6 +392,7 @@ export interface UpdateArtefactDTO {
     placement?: PlacementDTO;
     name?: string;
     statusMessage?: string;
+    masterImageId?: number;
 }
 
 export interface UpdateArtefactPlacementDTO {
@@ -410,7 +414,7 @@ export interface BatchUpdatedArtefactTransformDTO {
 }
 
 export interface CreateArtefactDTO extends UpdateArtefactDTO {
-    masterImageId?: number;
+    
 }
 
 export interface UpdateArtefactGroupDTO {
@@ -736,9 +740,9 @@ export interface ImageStackDTO {
 
 export interface ImagedObjectDTO {
     id: string;
-    recto: ImageStackDTO;
-    verso: ImageStackDTO;
-    artefacts: Array<ArtefactDTO>;
+    recto?: ImageStackDTO;
+    verso?: ImageStackDTO;
+    artefacts?: Array<ArtefactDTO>;
 }
 
 export interface ImagedObjectListDTO {

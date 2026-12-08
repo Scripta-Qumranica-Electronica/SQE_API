@@ -18,7 +18,7 @@ public class ArtefactDTO : ArtefactDataDTO
 	[Required]
 	public uint editionId { get; set; }
 
-	[Required]
+	// Null for an artefact without an image
 	public string imagedObjectId { get; set; }
 
 	[Required]
@@ -46,12 +46,23 @@ public class ArtefactDTO : ArtefactDataDTO
 	public SideDesignation side { get; set; }
 
 	public string statusMessage { get; set; }
+
+	// Correlation id echoed on realtime broadcasts so the originating client can
+	// recognise its own change (opId reconciliation). Null on normal responses.
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string operationId { get; set; }
 }
 
 public class ExtendedArtefactDTO : ArtefactDTO
 {
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
 	public string url { get; set; }
-	public uint   ppi { get; set; }
+
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public uint? ppi { get; set; }
+
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string imageManifest { get; set; }
 }
 
 public class ArtefactListDTO
@@ -96,6 +107,13 @@ public class UpdateArtefactDTO
 	public string name { get; set; }
 
 	public string statusMessage { get; set; }
+
+	// The master image the mask is drawn on. Needed the FIRST time a mask is written for an
+	// artefact (i.e. when its artefact_shape row is created) so the artefact's side (recto/verso)
+	// can be recorded — the side is derived from this image's catalog entry. Ignored once a shape
+	// already exists. New artefacts are created without a mask, so their side is only fixed on the
+	// first mask write.
+	public uint? masterImageId { get; set; }
 }
 
 /// <summary>
@@ -134,7 +152,7 @@ public class BatchUpdatedArtefactTransformDTO
 
 public class CreateArtefactDTO : UpdateArtefactDTO
 {
-	public uint? masterImageId { get; set; }
+	// masterImageId is inherited from UpdateArtefactDTO.
 
 	// Run a quick regex to make sure we have a the valid text for a WKT polygon (does not check polygon validity)
 	// [RegularExpression(

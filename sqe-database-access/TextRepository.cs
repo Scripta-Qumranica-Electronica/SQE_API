@@ -161,6 +161,8 @@ public interface ITextRepository
 
 	Task<TextEdition> GetTextFragmentByIdAsync(UserInfo editionUser, uint textFragmentId);
 
+	Task<TextEdition> GetTextEditionHeaderAsync(UserInfo editionUser);
+
 	Task<IEnumerable<CachedTextEdition>> GetCachedTextEdition(
 			UserInfo editionUser
 			, uint   textFragmentId);
@@ -241,7 +243,27 @@ public class TextRepository(
 			, LineData lineData
 			, uint     fragmentId
 			, uint     anchorBefore = 0
-			, uint     anchorAfter  = 0)
+			, uint     anchorAfter  = 0) => await _createLineAsync(
+			editionUser
+			, lineData
+			, fragmentId
+			, anchorBefore
+			, anchorAfter
+			, CreateTerminatorSign(TableData.Table.line, TableData.TerminatorType.Start)
+			, CreateTerminatorSign(TableData.Table.line, TableData.TerminatorType.End));
+
+	/// <summary>
+	///  Creates a new line whose first and last signs are the given terminator signs, which may
+	///  also carry the terminators of the text fragment and the manuscript.
+	/// </summary>
+	private async Task<LineData> _createLineAsync(
+			UserInfo   editionUser
+			, LineData lineData
+			, uint     fragmentId
+			, uint     anchorBefore
+			, uint     anchorAfter
+			, SignData startTerminatorSign
+			, SignData endTerminatorSign)
 	{
 		await dba.BeginTransactionAsync();
 
@@ -257,12 +279,9 @@ public class TextRepository(
 			// Create the data entry for the new text fragment
 			await _setLineDataAsync(editionUser, newLineId, lineData.LineName);
 
-			lineData.Signs.Insert(
-					0
-					, CreateTerminatorSign(TableData.Table.line, TableData.TerminatorType.Start));
+			lineData.Signs.Insert(0, startTerminatorSign);
 
-			lineData.Signs.Add(
-					CreateTerminatorSign(TableData.Table.line, TableData.TerminatorType.End));
+			lineData.Signs.Add(endTerminatorSign);
 
 			lineData.Signs = (await CreateSignsWithInterpretationsAsync(
 					editionUser
@@ -323,12 +342,85 @@ public class TextRepository(
 				})).ToList();
 
 	/// <summary>
-	///  Removes the line with the given Id together with all its signs.
+	///  Removes the line with the given Id together with all its signs. If it is the first or
+	///  last line of its text fragment, the text fragment (and manuscript) terminators move to
+	///  the neighbouring line. The only line of a text fragment cannot be removed.
 	/// </summary>
 	/// <param name="editionUser"></param>
 	/// <param name="lineId">Id of line</param>
 	/// <returns>Id of removed line</returns>
 	public async Task<uint> RemoveLineAsync(UserInfo editionUser, uint lineId)
+	{
+		var lineTerminators = await GetTerminators(editionUser, TableData.Table.line, lineId);
+
+		var startsTextFragment = lineTerminators.IsValid
+								 && await _hasAttributeAsync(
+										 editionUser
+										 , lineTerminators.StartId
+										 , TableData.StartTerminator(TableData.Table.text_fragment));
+
+		var endsTextFragment = lineTerminators.IsValid
+							   && await _hasAttributeAsync(
+									   editionUser
+									   , lineTerminators.EndId
+									   , TableData.EndTerminator(TableData.Table.text_fragment));
+
+		if (startsTextFragment && endsTextFragment)
+		{
+			throw new StandardExceptions.InputDataRuleViolationException(
+					"a text fragment must keep at least one line, delete the text fragment instead");
+		}
+
+		await dba.BeginTransactionAsync();
+
+		{
+			// The next line becomes the first line of the text fragment
+			if (startsTextFragment)
+			{
+				var nextLineStartId = (await _getNextSignInterpretationIds(
+						editionUser.EditionId.Value
+						, lineTerminators.EndId)).First();
+
+				foreach (var table in new[] { TableData.Table.text_fragment, TableData.Table.manuscript })
+				{
+					await _moveAttributeAsync(
+							editionUser
+							, lineTerminators.StartId
+							, nextLineStartId
+							, TableData.StartTerminator(table));
+				}
+			}
+
+			// The previous line becomes the last line of the text fragment
+			if (endsTextFragment)
+			{
+				var previousLineEndId = (await _getPreviousSignInterpretationIds(
+						editionUser.EditionId.Value
+						, lineTerminators.StartId)).First();
+
+				foreach (var table in new[] { TableData.Table.text_fragment, TableData.Table.manuscript })
+				{
+					await _moveAttributeAsync(
+							editionUser
+							, lineTerminators.EndId
+							, previousLineEndId
+							, TableData.EndTerminator(table));
+				}
+			}
+
+			await _removeLineAsync(editionUser, lineId);
+
+			dba.CommitTransaction();
+
+			return lineId;
+		}
+	}
+
+	/// <summary>
+	///  Removes the line with the given Id together with all its signs, without regard to the
+	///  terminators of its text fragment.
+	/// </summary>
+	private async Task<uint> _removeLineAsync(UserInfo editionUser, uint lineId)
 	{
 		await dba.BeginTransactionAsync();
 
@@ -452,79 +544,56 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 			, LineData lineData
 			, uint?    subsequentLineId = null)
 	{
-		var subsequentSignId = (subsequentLineId.HasValue
-						? await GetTerminators(
-								editionUser
-								, TableData.Table.line
-								, subsequentLineId.Value)
-						: await GetTerminators(
-								editionUser
-								, TableData.Table.text_fragment
-								, fragmentId))
-				.StartId;
+		await dba.BeginTransactionAsync();
 
-		// Insert the line before the sign holding the start break of the text fragment
-		var newLine = await CreateLineAsync(
-				editionUser
-				, lineData
-				, fragmentId
-				, 0
-				, subsequentSignId);
+		{
+			var fragmentTerminators = await GetTerminators(
+					editionUser
+					, TableData.Table.text_fragment
+					, fragmentId);
 
-		// Create a new dummy attribute for a start break of a a text fragment
-		var attr = SignInterpretationAttributeFactory.CreateElementTerminatorAttributes(
-				TableData.Table.text_fragment
-				, TableData.TerminatorType.Start);
+			// A text fragment without any text gets its first line together with all terminators
+			if (!fragmentTerminators.IsValid)
+			{
+				var firstLine = await _createFirstLineAsync(editionUser, fragmentId, lineData);
 
-		// Add it to the first sign of the new line
-		// since the first sign of a line has by default only one sing intepretation
-		// holding all the break attributes we can simply choose
-		// SignInterpretations[0]
-		var newAttributes = await _attributeRepository.CreateSignInterpretationAttributesAsync(
-				editionUser
-				, newLine.Signs[0].SignInterpretations[0].SignInterpretationId.Value
-				, attr);
+				dba.CommitTransaction();
 
-		// Add it also to the result
-		newLine.Signs[0].SignInterpretations[0].Attributes.AddRange(newAttributes);
+				return firstLine;
+			}
 
-		// remove the break attr for the text fragment from the previous old line
-		//TODO How do we signal this change?
-		await _attributeRepository.DeleteAttributeFromSignInterpretationAsync(
-				editionUser
-				, subsequentSignId
-				, TableData.StartTerminator(TableData.Table.text_fragment));
+			var subsequentSignId = subsequentLineId.HasValue
+					? (await _getLineTerminators(editionUser, subsequentLineId.Value)).StartId
+					: fragmentTerminators.StartId;
 
-		// Try to delete also the scroll start terminator from the old line
-		var hadBeenFirstScrollLine =
-				(await _attributeRepository.DeleteAttributeFromSignInterpretationAsync(
-						editionUser
-						, subsequentSignId
-						, TableData.StartTerminator(TableData.Table.manuscript))).Count
-				> 0;
+			// Insert the line before the start terminator of the subsequent line
+			var newLine = await CreateLineAsync(
+					editionUser
+					, lineData
+					, fragmentId
+					, 0
+					, subsequentSignId);
 
-		// If the result contains element
-		if (!hadBeenFirstScrollLine)
+			// If the new line is the new first line of the text fragment, it takes over the start
+			// terminators of the text fragment (and of the manuscript) from the old first line.
+			// Since the first sign of a line has only one sign interpretation holding all the
+			// break attributes we can simply choose SignInterpretations[0].
+			if (subsequentSignId == fragmentTerminators.StartId)
+			{
+				foreach (var table in new[] { TableData.Table.text_fragment, TableData.Table.manuscript })
+				{
+					await _moveAttributeAsync(
+							editionUser
+							, subsequentSignId
+							, newLine.Signs.First().SignInterpretations[0]
+							, TableData.StartTerminator(table));
+				}
+			}
+
+			dba.CommitTransaction();
+
 			return newLine;
-
-		// Create a new dummy attribute for a start break of a scroll
-		attr = SignInterpretationAttributeFactory.CreateElementTerminatorAttributes(
-				TableData.Table.manuscript
-				, TableData.TerminatorType.Start);
-
-		// Add it to the first sign of the new line
-		// since the first sign of a line has by default only one sing inteprretaion
-		// holding all the break attributes we can simply chooose
-		// SignInterpretations[0]
-		newAttributes = await _attributeRepository.CreateSignInterpretationAttributesAsync(
-				editionUser
-				, newLine.Signs[0].SignInterpretations[0].SignInterpretationId.Value
-				, attr);
-
-		// Add it also to the result
-		newLine.Signs[0].SignInterpretations[0].Attributes.AddRange(newAttributes);
-
-		return newLine;
+		}
 	}
 
 	public async Task<LineData> AppendLineAsync(
@@ -533,98 +602,275 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 			, LineData lineData
 			, uint?    previousLineId = null)
 	{
-		// Get the SignInterpretationId of the of the end break of the previous line
-		var anchorBefore = (previousLineId.HasValue
-						? await GetTerminators(
-								editionUser
-								, TableData.Table.line
-								, previousLineId.Value)
-						: await GetTerminators(
-								editionUser
-								, TableData.Table.text_fragment
-								, fragmentId))
-				.EndId;
+		await dba.BeginTransactionAsync();
 
-		// Try to get the SignInterpretationId of the start break of the next line
-		var anchorsAfter = await _getNextSignInterpretationIds(
-				editionUser.EditionId.GetValueOrDefault()
-				, anchorBefore);
+		{
+			var fragmentTerminators = await GetTerminators(
+					editionUser
+					, TableData.Table.text_fragment
+					, fragmentId);
 
-		// If there is no next line than set the anchorAfter to 0
-		var anchorAfter = (anchorsAfter != null) && (anchorsAfter.Count() > 0)
-				? anchorsAfter.First()
-				: 0;
+			// A text fragment without any text gets its first line together with all terminators
+			if (!fragmentTerminators.IsValid)
+			{
+				var firstLine = await _createFirstLineAsync(editionUser, fragmentId, lineData);
 
-		// Create the new line with all signs already given in line data.
-		var newLine = await CreateLineAsync(
+				dba.CommitTransaction();
+
+				return firstLine;
+			}
+
+			// Get the SignInterpretationId of the of the end break of the previous line
+			var anchorBefore = previousLineId.HasValue
+					? (await _getLineTerminators(editionUser, previousLineId.Value)).EndId
+					: fragmentTerminators.EndId;
+
+			// Try to get the SignInterpretationId of the start break of the next line (which may
+			// be the first line of the next text fragment). If there is none, anchorAfter is 0.
+			var anchorAfter = (await _getNextSignInterpretationIds(
+					editionUser.EditionId.GetValueOrDefault()
+					, anchorBefore)).FirstOrDefault();
+
+			// Create the new line with all signs already given in line data.
+			var newLine = await CreateLineAsync(
+					editionUser
+					, lineData
+					, fragmentId
+					, anchorBefore
+					, anchorAfter);
+
+			// If the new line is the new last line of the text fragment, it takes over the end
+			// terminators of the text fragment (and of the manuscript) from the old last line.
+			// Since the last sign of a line has only one sign interpretation holding all the
+			// break attributes we can simply choose SignInterpretations[0].
+			if (anchorBefore == fragmentTerminators.EndId)
+			{
+				foreach (var table in new[] { TableData.Table.text_fragment, TableData.Table.manuscript })
+				{
+					await _moveAttributeAsync(
+							editionUser
+							, anchorBefore
+							, newLine.Signs.Last().SignInterpretations[0]
+							, TableData.EndTerminator(table));
+				}
+			}
+
+			dba.CommitTransaction();
+
+			return newLine;
+		}
+	}
+
+	/// <summary>
+	///  Creates the first line of a text fragment which has no text yet. It carries the start and
+	///  end terminators of the text fragment. It is not linked to the text of any other text
+	///  fragment: such a link claims that the text runs on directly, which a new line does not.
+	/// </summary>
+	/// <param name="editionUser">Edition user object</param>
+	/// <param name="textFragmentId">Id of the text fragment without text</param>
+	/// <param name="lineData">The line to create</param>
+	/// <returns>The new line</returns>
+	private async Task<LineData> _createFirstLineAsync(
+			UserInfo   editionUser
+			, uint     textFragmentId
+			, LineData lineData)
+	{
+		var newLine = await _createLineAsync(
 				editionUser
 				, lineData
-				, fragmentId
-				, anchorBefore
-				, anchorAfter);
+				, textFragmentId
+				, 0
+				, 0
+				, CreateTerminatorSign(TableData.Table.text_fragment, TableData.TerminatorType.Start)
+				, CreateTerminatorSign(TableData.Table.text_fragment, TableData.TerminatorType.End));
 
-		if (anchorAfter != 0)
-			return newLine;
-
-		// Since anchorAfter == 0, the new line is the new last line of the fragment.
-		// In this case we have to move the end break for the text fragment from the
-		// old last line to the new last line
-
-		// Create the dummy break attribute
-		var attr = SignInterpretationAttributeFactory.CreateElementTerminatorAttributes(
-				TableData.Table.text_fragment
-				, TableData.TerminatorType.End);
-
-		// Add it to the last sign of the newline
-		// since the last sign of a line has by default only one sing inteprretaion
-		// holding all the break attributes we can simply chooose
-		// SignInterpretations[0]
-		var newAttributes = await _attributeRepository.CreateSignInterpretationAttributesAsync(
-				editionUser
-				, newLine.Signs.Last().SignInterpretations[0].SignInterpretationId.Value
-				, attr);
-
-		// Add the attribute also to the return value.
-		newLine.Signs.Last().SignInterpretations[0].Attributes.AddRange(newAttributes);
-
-		// Delete the end break from the old last line
-		//TODO How do we signal this change?
-		await _attributeRepository.DeleteAttributeFromSignInterpretationAsync(
-				editionUser
-				, anchorBefore
-				, TableData.EndTerminator(TableData.Table.text_fragment));
-
-		// Try to delete also the scroll end terminator from the old line
-		var hadBeenLastScrollLine =
-				(await _attributeRepository.DeleteAttributeFromSignInterpretationAsync(
-						editionUser
-						, anchorBefore
-						, TableData.StartTerminator(TableData.Table.manuscript))).Count
-				> 0;
-
-		// If the result contains element
-		if (!hadBeenLastScrollLine)
-			return newLine;
-
-		// Create a new dummy attribute for a start break of a scroll
-		attr = SignInterpretationAttributeFactory.CreateElementTerminatorAttributes(
-				TableData.Table.manuscript
-				, TableData.TerminatorType.End);
-
-		// Add it to the first sign of the new line
-		// since the first sign of a line has by default only one sing intepretaion
-		// holding all the break attributes we can simply choose
-		// SignInterpretations[0]
-		newAttributes = await _attributeRepository.CreateSignInterpretationAttributesAsync(
-				editionUser
-				, newLine.Signs.Last().SignInterpretations[0].SignInterpretationId.Value
-				, attr);
-
-		// Add it also to the result
-		newLine.Signs.Last().SignInterpretations[0].Attributes.AddRange(newAttributes);
+		await _syncManuscriptTerminatorsAsync(editionUser);
 
 		return newLine;
 	}
+
+	/// <summary>
+	///  Puts the manuscript start (end) terminator on the start (end) terminator of the first (last)
+	///  text fragment with text in the order of the text fragments, and removes it from anywhere
+	///  else. Call it whenever that order or the text fragments having text may have changed.
+	/// </summary>
+	/// <param name="editionUser">Edition user object</param>
+	private async Task _syncManuscriptTerminatorsAsync(UserInfo editionUser)
+	{
+		var fragments = await GetFragmentDataAsync(editionUser);
+
+		async Task<Terminators> FirstWithText(IEnumerable<TextFragmentData> orderedFragments)
+		{
+			foreach (var fragment in orderedFragments)
+			{
+				var terminators = await GetTerminators(
+						editionUser
+						, TableData.Table.text_fragment
+						, fragment.TextFragmentId.Value);
+
+				if (terminators.IsValid)
+					return terminators;
+			}
+
+			return null;
+		}
+
+		await _placeAttributeAsync(
+				editionUser
+				, TableData.StartTerminator(TableData.Table.manuscript)
+				, (await FirstWithText(fragments))?.StartId);
+
+		await _placeAttributeAsync(
+				editionUser
+				, TableData.EndTerminator(TableData.Table.manuscript)
+				, (await FirstWithText(Enumerable.Reverse(fragments)))?.EndId);
+	}
+
+	/// <summary>
+	///  Makes the given sign interpretation the only one in the edition with the attribute value.
+	/// </summary>
+	/// <param name="editionUser">Edition user object</param>
+	/// <param name="attributeValueId">The attribute value</param>
+	/// <param name="signInterpretationId">The sign interpretation to have it, null for none</param>
+	private async Task _placeAttributeAsync(
+			UserInfo editionUser
+			, uint   attributeValueId
+			, uint?  signInterpretationId)
+	{
+		var holders = (await _attributeRepository.GetSignInterpretationAttributesByDataAsync(
+								editionUser
+								, new SignInterpretationAttributeDataSearchData
+								{
+										AttributeValueId = attributeValueId,
+								})).Select(x => x.SignInterpretationId.Value)
+								   .Distinct()
+								   .ToList();
+
+		foreach (var holder in holders.Where(x => x != signInterpretationId))
+		{
+			await _attributeRepository.DeleteAttributeFromSignInterpretationAsync(
+					editionUser
+					, holder
+					, attributeValueId);
+		}
+
+		if (signInterpretationId.HasValue
+			&& !holders.Contains(signInterpretationId.Value))
+		{
+			await _attributeRepository.CreateSignInterpretationAttributesAsync(
+					editionUser
+					, signInterpretationId.Value
+					, new SignInterpretationAttributeData { AttributeValueId = attributeValueId });
+		}
+	}
+
+	/// <summary>
+	///  Cuts the sign stream links from any text into the start of the text fragment and from its
+	///  end into any text, so the text fragment no longer claims to continue other text.
+	/// </summary>
+	/// <param name="editionUser">Edition user object</param>
+	/// <param name="terminators">The (valid) terminators of the text fragment</param>
+	private async Task _cutTextFragmentLinksAsync(UserInfo editionUser, Terminators terminators)
+	{
+		var editionId = editionUser.EditionId.Value;
+
+		var links = new[]
+		{
+				(Before: (await _getPreviousSignInterpretationIds(editionId, terminators.StartId))
+						.ToList()
+				 , After: new List<uint> { terminators.StartId })
+				, (Before: new List<uint> { terminators.EndId }
+				   , After: (await _getNextSignInterpretationIds(editionId, terminators.EndId))
+						   .ToList()),
+		};
+
+		foreach (var (before, after) in links.Where(x => x.Before.Any() && x.After.Any()))
+		{
+			var positionDataRequest = await PositionDataRequestFactory.CreateInstanceAsync(
+					dba
+					, StreamType.SignInterpretationStream
+					, after.First()
+					, editionId);
+
+			positionDataRequest.AddAction(PositionAction.DisconnectNeighbouringAnchors);
+			positionDataRequest.AnchorsBefore.AddRange(before);
+			positionDataRequest.AnchorsAfter.AddRange(after);
+
+			await dba.WriteToDatabaseAsync(
+					editionUser
+					, await positionDataRequest.CreateRequestsAsync());
+		}
+	}
+
+	private async Task<Terminators> _getLineTerminators(UserInfo editionUser, uint lineId)
+	{
+		var terminators = await GetTerminators(editionUser, TableData.Table.line, lineId);
+
+		if (!terminators.IsValid)
+			throw new StandardExceptions.DataNotFoundException("line", lineId, "line_id");
+
+		return terminators;
+	}
+
+	/// <summary>
+	///  Moves an attribute value (e.g. a terminator) from one sign interpretation to another, if
+	///  the first one has it.
+	/// </summary>
+	/// <param name="editionUser">Edition user object</param>
+	/// <param name="fromSignInterpretationId">Sign interpretation which has the attribute value</param>
+	/// <param name="toSignInterpretationId">Sign interpretation to receive the attribute value</param>
+	/// <param name="attributeValueId">The attribute value</param>
+	/// <returns>The new attributes of toSignInterpretationId (empty if nothing was moved)</returns>
+	private async Task<List<SignInterpretationAttributeData>> _moveAttributeAsync(
+			UserInfo editionUser
+			, uint   fromSignInterpretationId
+			, uint   toSignInterpretationId
+			, uint   attributeValueId)
+	{
+		var deleted = await _attributeRepository.DeleteAttributeFromSignInterpretationAsync(
+				editionUser
+				, fromSignInterpretationId
+				, attributeValueId);
+
+		if (!deleted.Any())
+			return new List<SignInterpretationAttributeData>();
+
+		return await _attributeRepository.CreateSignInterpretationAttributesAsync(
+				editionUser
+				, toSignInterpretationId
+				, new SignInterpretationAttributeData { AttributeValueId = attributeValueId });
+	}
+
+	/// <summary>
+	///  Like _moveAttributeAsync, and also adds the moved attribute to the receiving sign
+	///  interpretation object (e.g. for the response to the user).
+	/// </summary>
+	private async Task _moveAttributeAsync(
+			UserInfo                 editionUser
+			, uint                   fromSignInterpretationId
+			, SignInterpretationData toSignInterpretation
+			, uint                   attributeValueId)
+	{
+		toSignInterpretation.Attributes.AddRange(
+				await _moveAttributeAsync(
+						editionUser
+						, fromSignInterpretationId
+						, toSignInterpretation.SignInterpretationId.Value
+						, attributeValueId));
+	}
+
+	private async Task<bool> _hasAttributeAsync(
+			UserInfo editionUser
+			, uint   signInterpretationId
+			, uint   attributeValueId)
+		=> (await _attributeRepository.GetSignInterpretationAttributesByDataAsync(
+				editionUser
+				, new SignInterpretationAttributeDataSearchData
+				{
+						SignInterpretationId = signInterpretationId
+						, AttributeValueId = attributeValueId
+						,
+				})).Any();
 
 	#endregion
 
@@ -1780,16 +2026,17 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 					, newTextFragmentId
 					, nextFragmentId);
 
-			var newLines = new List<LineData>();
-
-			foreach (var line in textFragmentData.Lines)
-				newLines.Add(await CreateLineAsync(editionUser, line, newTextFragmentId));
+			// A text fragment always holds at least one line, which carries its terminators
+			var firstLine = await _createFirstLineAsync(
+					editionUser
+					, newTextFragmentId
+					, new LineData { LineName = "1" });
 
 			// End the transaction (it was all or nothing)
 			dba.CommitTransaction();
 
 			// Set the new values to the text fragment
-			textFragmentData.Lines = newLines;
+			textFragmentData.Lines = new List<LineData> { firstLine };
 
 			textFragmentData.TextFragmentId = newTextFragmentId;
 
@@ -1837,6 +2084,22 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 			return new TextEdition();
 
 		return await _getEntityById(editionUser, terminators);
+	}
+
+	/// <summary>
+	///  Gets the details of an edition for its text, without any text
+	/// </summary>
+	/// <param name="editionUser">Edition user object</param>
+	/// <returns>A text edition without text fragments</returns>
+	public async Task<TextEdition> GetTextEditionHeaderAsync(UserInfo editionUser)
+	{
+		var edition = await dba.QuerySingleAsync<TextEdition>(
+				GetTextEditionHeader.GetQuery
+				, new { editionUser.EditionId });
+
+		edition.AddLicence();
+
+		return edition;
 	}
 
 	public async Task<IEnumerable<CachedTextEdition>> GetCachedTextEdition(
@@ -1893,18 +2156,131 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 	/// <returns>Id of removed text fragment</returns>
 	public async Task<uint> RemoveTextFragmentAsync(UserInfo editionUser, uint textFragmentId)
 	{
-		var lineIds = await _getChildrenIds(
-				editionUser
-				, TableData.Table.text_fragment
-				, textFragmentId);
+		var fragments = await GetFragmentDataAsync(editionUser);
 
-		foreach (var lineId in lineIds)
-			await RemoveLineAsync(editionUser, lineId);
+		if (fragments.All(x => x.TextFragmentId != textFragmentId))
+		{
+			throw new StandardExceptions.DataNotFoundException(
+					"text fragment"
+					, textFragmentId
+					, "text_fragment_id");
+		}
 
-		return await _removeElementAsync(
-				editionUser
-				, TableData.Name(TableData.Table.text_fragment)
-				, textFragmentId);
+		await dba.BeginTransactionAsync();
+
+		{
+			// Cut the links to the neighbouring text first, else removing the signs would close
+			// the gap and link the neighbours as if their text ran on directly
+			var terminators = await GetTerminators(
+					editionUser
+					, TableData.Table.text_fragment
+					, textFragmentId);
+
+			if (terminators.IsValid)
+				await _cutTextFragmentLinksAsync(editionUser, terminators);
+
+			var lineIds = await _getChildrenIds(
+					editionUser
+					, TableData.Table.text_fragment
+					, textFragmentId);
+
+			foreach (var lineId in lineIds)
+				await _removeLineAsync(editionUser, lineId);
+
+			await _removeTextFragmentPositionAsync(
+					editionUser
+					, textFragmentId
+					, fragments.Select(x => x.TextFragmentId.Value).ToList());
+
+			// Delete the name of the text fragment and its membership in the manuscript
+			var textFragmentIdentity = new
+			{
+					EditionId = editionUser.EditionId.Value
+					, TextFragmentId = textFragmentId
+					,
+			};
+
+			var requests = new List<MutationRequest>
+			{
+					new(
+							MutateType.Delete
+							, new DynamicParameters()
+							, "text_fragment_data"
+							, await _getTextFragmentDataId(editionUser, textFragmentId)),
+			};
+
+			const string manuscriptToTextFragmentSQL = @"
+SELECT manuscript_to_text_fragment_id
+FROM manuscript_to_text_fragment
+JOIN manuscript_to_text_fragment_owner USING(manuscript_to_text_fragment_id)
+WHERE manuscript_to_text_fragment.text_fragment_id = @TextFragmentId
+	AND manuscript_to_text_fragment_owner.edition_id = @EditionId";
+
+			requests.AddRange(
+					(await dba.QueryAsync<uint>(manuscriptToTextFragmentSQL, textFragmentIdentity))
+					.Select(id => new MutationRequest(
+									MutateType.Delete
+									, new DynamicParameters()
+									, "manuscript_to_text_fragment"
+									, id)));
+
+			await dba.WriteToDatabaseAsync(editionUser, requests);
+
+			await _syncManuscriptTerminatorsAsync(editionUser);
+
+			dba.CommitTransaction();
+
+			return textFragmentId;
+		}
+	}
+
+	/// <summary>
+	///  Takes a text fragment out of the order of the text fragments, joining the text fragments
+	///  before and after it. A text fragment left on its own is kept in the order as a lone text
+	///  fragment (one without a next text fragment).
+	/// </summary>
+	/// <param name="editionUser">Edition user object</param>
+	/// <param name="textFragmentId">Id of the text fragment to take out</param>
+	/// <param name="orderedTextFragmentIds">All text fragments of the edition, in order</param>
+	private async Task _removeTextFragmentPositionAsync(
+			UserInfo     editionUser
+			, uint       textFragmentId
+			, List<uint> orderedTextFragmentIds)
+	{
+		var editionId = editionUser.EditionId.Value;
+
+		var positionDataRequest = await PositionDataRequestFactory.CreateInstanceAsync(
+				dba
+				, StreamType.TextFragmentStream
+				, textFragmentId
+				, editionId);
+
+		// A lone text fragment has only its position without a next text fragment, which the
+		// taking out of the path leaves alone
+		if (orderedTextFragmentIds.Count == 1)
+		{
+			positionDataRequest.AddAction(PositionAction.DisconnectNeighbouringAnchors);
+			positionDataRequest.AnchorsBefore.Add(textFragmentId);
+		}
+		else
+			positionDataRequest.AddAction(PositionAction.TakeOutPathOfItems);
+
+		await dba.WriteToDatabaseAsync(editionUser, await positionDataRequest.CreateRequestsAsync());
+
+		if (orderedTextFragmentIds.Count != 2)
+			return;
+
+		var remainingTextFragmentId = orderedTextFragmentIds.Single(x => x != textFragmentId);
+
+		var lonePositionRequest = await PositionDataRequestFactory.CreateInstanceAsync(
+				dba
+				, StreamType.TextFragmentStream
+				, remainingTextFragmentId
+				, editionId);
+
+		lonePositionRequest.AddAction(PositionAction.CreatePathFromItems);
+
+		await dba.WriteToDatabaseAsync(editionUser, await lonePositionRequest.CreateRequestsAsync());
 	}
 
 	/// <summary>
@@ -1962,11 +2338,22 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 			if (previousFragmentId.HasValue
 				|| nextFragmentId.HasValue)
 			{
+				// A moved text fragment no longer continues the text it was linked to
+				var terminators = await GetTerminators(
+						editionUser
+						, TableData.Table.text_fragment
+						, textFragmentId);
+
+				if (terminators.IsValid)
+					await _cutTextFragmentLinksAsync(editionUser, terminators);
+
 				(previousFragmentId, nextFragmentId) = await _moveTextFragments(
 						editionUser
 						, textFragmentId
 						, previousFragmentId
 						, nextFragmentId);
+
+				await _syncManuscriptTerminatorsAsync(editionUser);
 			}
 
 			// End the transaction (it was all or nothing)
@@ -2135,6 +2522,11 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 				followingSignInterpretationId = secondId ?? followingSignInterpretationId;
 			}
 
+			// The line new signs go into when there is no text yet between the two (e.g. a new, empty line)
+			var priorLineId = primaryStream
+							  .FirstOrDefault(x => x.signInterpretationId == priorSignInterpretationId)
+							  ?.lineId;
+
 			// Chop the text to the letters between priorSignInterpretationId and followingSignInterpretationId
 			var hitBeginning = false;
 			var updatedStream = new List<GetBasicTextChunk.Model>();
@@ -2274,7 +2666,11 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 				}
 			}
 
-			var currentLineId = originalStringLineIdKey.First();
+			var currentLineId = originalStringLineIdKey.Any()
+					? originalStringLineIdKey.First()
+					: priorLineId
+					  ?? throw new StandardExceptions.ImproperInputDataException(
+							  "prior sign interpretation id");
 
 			originalStringIdKey.Add(followingSignInterpretationId.Value);
 
@@ -2661,7 +3057,11 @@ WHERE text_fragment_to_line.line_id = @LineId AND text_fragment_to_line_owner.ed
 
 						  var sign = objects[3] as SignData;
 
-						  var nextSignInterpretation = objects[4] as NextSignInterpretation;
+						  // The last sign of the manuscript has no next sign interpretation (NULL, read as 0)
+						  var nextSignInterpretation = objects[4] is NextSignInterpretation
+														  { NextSignInterpretationId: > 0 } next
+								  ? next
+								  : null;
 
 						  var signInterpretation = objects[5] as SignInterpretationData;
 
